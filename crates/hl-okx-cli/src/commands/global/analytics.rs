@@ -326,3 +326,34 @@ pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
     );
     Ok(0)
 }
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalDashboardArgs {
+    #[arg(long)]
+    cycle_dir: Option<PathBuf>,
+    #[arg(long)]
+    paper_dir: Option<PathBuf>,
+    #[arg(long)]
+    friction_file: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    reports_dir: Option<PathBuf>,
+}
+
+pub(crate) fn global_dashboard(args: GlobalDashboardArgs) -> Result<i32> {
+    use hl_okx_core::global::dashboard::{render_dashboard_html, run_dashboard};
+    let out = run_dashboard(
+        &load_config(None)?.repo_root,
+        args.cycle_dir.as_deref(),
+        args.paper_dir.as_deref(),
+        args.friction_file.as_deref(),
+        args.reports_dir.as_deref(),
+    )?;
+    if args.json || args.reports_dir.is_some() {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!("{}", render_dashboard_html(&out.bundle)?);
+    }
+    Ok(0)
+}

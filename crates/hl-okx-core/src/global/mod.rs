@@ -9,6 +9,7 @@ pub mod carry_matrix;
 pub mod catalog;
 pub mod correlation;
 pub mod cycle;
+pub mod dashboard;
 pub mod desk_brief;
 pub mod doctor;
 pub mod friction;

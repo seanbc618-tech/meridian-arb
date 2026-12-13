@@ -378,3 +378,14 @@ fetching (`preflight/live.rs::fetch_live_books`). `global-friction` evaluates
 non-linear L2 VWAP slippage across `[1k, 5k, 10k, 25k, 50k, 100k, 250k]` USD
 rungs and dead-capital transfer drag across rebalance plans with zero order
 submission.
+
+### Zero-dependency interactive HTML trading desk dashboard
+
+`global/dashboard/` (`model.rs`, `charts.rs`, `render.rs`, `mod.rs`) aggregates
+offline `global-cycle`, `global-paper`, and `global-friction` JSON/CSV artifacts
+into a deterministic, single-file, zero-CDN dark-mode HTML dashboard
+(`global_dashboard.html`) with pure-SVG equity/drawdown curves, Walk-Forward
+OOS fold bars, correlation heatmap, stress/margin-topup waterfall, liquidation
+safety gauges, and client-side tab/filter/sort interactivity. Every `global-cycle`
+run now emits `global_dashboard.html` automatically (11 stages / 22 byte-identical
+files).

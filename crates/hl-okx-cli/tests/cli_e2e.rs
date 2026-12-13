@@ -2740,11 +2740,15 @@ fn global_cycle_offline_is_deterministic_and_validates_before_writing() {
         let manifest: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(manifest["orders_submitted"], false);
         assert_eq!(manifest["rebalance_approved_turnover_usd"], 25_000.);
-        assert_eq!(manifest["artifacts"].as_object().unwrap().len(), 10);
+        assert_eq!(manifest["artifacts"].as_object().unwrap().len(), 11);
         assert!(manifest["alerts_status"].is_string());
         assert_eq!(
             manifest["artifacts"]["margin"],
             serde_json::json!(["global_margin.json", "global_margin.md"])
+        );
+        assert_eq!(
+            manifest["artifacts"]["dashboard"],
+            serde_json::json!(["global_dashboard.html"])
         );
         assert_eq!(manifest["effective_independent_bets"], 1.);
         assert_eq!(
@@ -2768,8 +2772,11 @@ fn global_cycle_offline_is_deterministic_and_validates_before_writing() {
                 bytes.push(fs::read(dir.join(name.as_str().unwrap())).unwrap());
             }
         }
-        assert_eq!(bytes.len(), 21);
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 21);
+        assert_eq!(bytes.len(), 22);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 22);
+        let dash_html = fs::read_to_string(dir.join("global_dashboard.html")).unwrap();
+        assert!(dash_html.contains("<!DOCTYPE html>"));
+        assert!(!dash_html.contains("http://") && !dash_html.contains("https://"));
         if let Some(prior) = prior {
             assert_eq!(bytes, prior);
         }
@@ -3159,6 +3166,54 @@ fn global_friction_offline_and_prevalidation() {
     refusal(
         &run(cli().args(["global-friction", "--reports-dir"]).arg(&bad)),
         "provide --rebalance-file and/or --live-targets",
+    );
+    assert!(!bad.exists());
+}
+
+#[test]
+fn global_dashboard_offline_cycle_and_prevalidation() {
+    let temp = Temp::new();
+    let cycle_dir = temp.0.join("cycle");
+    fs::create_dir_all(&cycle_dir).unwrap();
+    fs::write(
+        cycle_dir.join("global_cycle.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "alerts_status": "ok",
+            "orders_submitted": false,
+            "doctor_ok": true,
+            "tier_a_count": 3,
+            "oos_net_usd": 245.5,
+            "allocated_capital_usd": 75000.0,
+            "worst_liq_distance_pct": 31.5,
+            "margin_all_within_buffer": true,
+            "effective_independent_bets": 2.8,
+            "preflight_ready": 3,
+            "rebalance_approved_turnover_usd": 25000.0,
+            "rebalance_blocked_count": 0
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out_dir = temp.0.join("dash_out");
+    let out = run(cli()
+        .args(["global-dashboard", "--cycle-dir"])
+        .arg(&cycle_dir)
+        .args(["--reports-dir"])
+        .arg(&out_dir));
+    success(&out);
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(summary["orders_submitted"], false);
+    assert_eq!(summary["mode"], "cycle");
+    let html_path = PathBuf::from(summary["html_path"].as_str().unwrap());
+    let html = fs::read_to_string(&html_path).unwrap();
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("Meridian Institutional Arbitrage Desk"));
+    assert!(!html.contains("http://") && !html.contains("https://"));
+
+    let bad = temp.0.join("bad_dash_out");
+    refusal(
+        &run(cli().args(["global-dashboard", "--reports-dir"]).arg(&bad)),
+        "provide --cycle-dir and/or --paper-dir",
     );
     assert!(!bad.exists());
 }

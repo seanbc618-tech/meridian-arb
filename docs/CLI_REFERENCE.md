@@ -548,3 +548,16 @@ hl-okx-arb global-friction --live-targets <TARGETS_JSON> --max-impact-bps 10 --h
 `global-friction` combines offline cross-venue transfer latency & dead-capital
 drag (`--rebalance-file`) with live non-linear L2 order-book VWAP capacity
 ladders across `$1k → $250k` (`--live-targets`, public books only, zero orders).
+
+### Zero-dependency interactive HTML dashboard
+
+```sh
+hl-okx-arb global-dashboard --cycle-dir <CYCLE_RUN_DIR> --reports-dir /tmp/global-dashboard
+hl-okx-arb global-dashboard --cycle-dir <CYCLE_RUN_DIR> --paper-dir <PAPER_RUN_DIR> --friction-file <FRICTION_JSON> --reports-dir /tmp/global-dashboard
+```
+
+`global-dashboard` reads completed `global-cycle`, `global-paper`, and optional
+`global-friction` reports offline and renders a standalone, zero-CDN, dark-mode
+interactive HTML desk (`global_dashboard.html`) with 5 pure-SVG charts and
+sortable/filterable tables. `global-cycle` also emits `global_dashboard.html`
+automatically (22 byte-identical files per full cycle).

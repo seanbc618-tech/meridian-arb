@@ -365,6 +365,7 @@ pub fn run_global_cycle(
         &alerts,
         Some(alerts.markdown()?),
     )?;
+    files.insert("dashboard", vec!["global_dashboard.html".into()]);
     let manifest = CycleManifest {
         alerts_status: alerts.overall_status,
         alerts_counts: alerts.counts,
@@ -390,6 +391,9 @@ pub fn run_global_cycle(
         dir.join("global_cycle.json"),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
+    let dash_bundle = super::dashboard::load_dashboard_bundle(Some(&dir), None, None)?;
+    let dash_html = super::dashboard::render_dashboard_html(&dash_bundle)?;
+    fs::write(dir.join("global_dashboard.html"), dash_html.as_bytes())?;
     Ok(CycleOutput {
         run_dir: dir,
         manifest,
