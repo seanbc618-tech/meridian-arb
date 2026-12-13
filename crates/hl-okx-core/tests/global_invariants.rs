@@ -1886,3 +1886,84 @@ fn global_paper_randomized_ledger_and_caps() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn margin_tiers_and_liquidation_invariants() -> Result<()> {
+    use hl_okx_core::global::margin::{
+        evaluate_margin, venue_margin_tier, MarginAllocation, MarginConfig, MarginPortfolio,
+    };
+    let mut rng = SplitMix64(0x00C1_1240_u64);
+    let longs = [
+        "mexc_spot",
+        "binance_spot",
+        "coinbase_spot",
+        "gate_perp",
+        "hl_perp",
+        "hl_hip3_xyz",
+    ];
+    let shorts = [
+        "lighter",
+        "extended_perp",
+        "hl_perp",
+        "binance_perp",
+        "hl_hip3_xyz",
+        "ondo_perp",
+    ];
+    for id in VENUES {
+        let t = venue_margin_tier(id.as_str(), 25_000.)?;
+        assert!(t.initial_margin_rate > 0. && t.initial_margin_rate <= 1.);
+        assert!(
+            t.maintenance_margin_rate >= 0. && t.maintenance_margin_rate < t.initial_margin_rate
+        );
+    }
+    for _ in 0..128 {
+        let count = 1 + rng.choice(6) as usize;
+        let mut allocs = Vec::with_capacity(count);
+        let mut sum = 0.;
+        for i in 0..count {
+            let n = rng.range(1_000., 80_000.);
+            sum += n;
+            allocs.push(MarginAllocation {
+                canonical_asset: format!("A{i}"),
+                long_venue: longs[rng.choice(longs.len() as u64) as usize].into(),
+                short_venue: shorts[rng.choice(shorts.len() as u64) as usize].into(),
+                notional_usd: n,
+            });
+        }
+        let portfolio = MarginPortfolio {
+            capital_usd: rng.range(50_000., 500_000.),
+            allocated_capital_usd: sum,
+            allocations: allocs,
+        };
+        let low_lev = MarginConfig {
+            perp_target_leverage: rng.range(1.5, 4.),
+            ..Default::default()
+        };
+        let high_lev = MarginConfig {
+            perp_target_leverage: low_lev.perp_target_leverage + rng.range(0.5, 6.),
+            ..low_lev
+        };
+        let a = evaluate_margin(&portfolio, low_lev)?;
+        let b = evaluate_margin(&portfolio, high_lev)?;
+        assert!(!a.orders_submitted && !b.orders_submitted);
+        assert!(b.total_required_margin_usd <= a.total_required_margin_usd + 1e-9);
+        assert!(
+            b.worst_liq_distance_pct.unwrap_or(0.) <= a.worst_liq_distance_pct.unwrap_or(0.) + 1e-9
+        );
+        for p in &a.positions {
+            if p.long_is_spot {
+                assert!((p.long_margin_usd - p.notional_usd).abs() < 1e-9);
+                assert_eq!(p.long_liq_distance_pct, None);
+            }
+            assert!(
+                (p.long_margin_usd + p.short_margin_usd - p.total_required_margin_usd).abs() < 1e-9
+            );
+        }
+        for w in a.directional_shocks[..3].windows(2) {
+            assert!(w[1].legs_liquidated >= w[0].legs_liquidated);
+            assert!(w[1].maintenance_deficit_usd + 1e-9 >= w[0].maintenance_deficit_usd);
+            assert!(w[1].initial_topup_usd + 1e-9 >= w[0].initial_topup_usd);
+        }
+    }
+    Ok(())
+}

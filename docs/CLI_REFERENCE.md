@@ -524,3 +524,16 @@ after the current poll. The runtime requires Unix directory locking and
 uses public data with zero orders. Replay uses the source directory's
 `config.json` when present and writes a fresh run. The report reads a
 completed run and writes JSON and Markdown there or into `--reports-dir`.
+
+### Margin tiers & liquidation distance
+
+```sh
+hl-okx-arb global-margin --portfolio-file <PORTFOLIO_JSON> --perp-leverage 3 --min-liq-distance-pct 25 --json --reports-dir /tmp/global-margin
+```
+
+`global-margin` evaluates an exported `global_basis_portfolio.json` offline,
+reporting per-position asymmetric collateral (1× cash spot vs tiered perp
+margin), exact long/short liquidation distance %, portfolio capital efficiency,
+and ±20/35/50% directional rally/crash top-up deficits. `global-cycle` also
+runs `global-margin` automatically (`--perp-leverage`, `--min-liq-distance-pct`),
+producing 21 deterministic files per full cycle.

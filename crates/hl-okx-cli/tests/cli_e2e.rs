@@ -2740,8 +2740,12 @@ fn global_cycle_offline_is_deterministic_and_validates_before_writing() {
         let manifest: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(manifest["orders_submitted"], false);
         assert_eq!(manifest["rebalance_approved_turnover_usd"], 25_000.);
-        assert_eq!(manifest["artifacts"].as_object().unwrap().len(), 9);
+        assert_eq!(manifest["artifacts"].as_object().unwrap().len(), 10);
         assert!(manifest["alerts_status"].is_string());
+        assert_eq!(
+            manifest["artifacts"]["margin"],
+            serde_json::json!(["global_margin.json", "global_margin.md"])
+        );
         assert_eq!(manifest["effective_independent_bets"], 1.);
         assert_eq!(
             manifest["artifacts"]["correlation"],
@@ -2764,8 +2768,8 @@ fn global_cycle_offline_is_deterministic_and_validates_before_writing() {
                 bytes.push(fs::read(dir.join(name.as_str().unwrap())).unwrap());
             }
         }
-        assert_eq!(bytes.len(), 19);
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 19);
+        assert_eq!(bytes.len(), 21);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 21);
         if let Some(prior) = prior {
             assert_eq!(bytes, prior);
         }
@@ -3039,4 +3043,64 @@ fn global_paper_empty_book_exits_by_max_polls_or_sigterm() {
         serde_json::from_slice(&std::fs::read(signaled.join("stop_summary.json")).unwrap())
             .unwrap();
     assert_eq!(summary["stop_reason"], "signal_sigterm");
+}
+
+#[test]
+fn global_margin_offline_and_prevalidation() {
+    let temp = Temp::new();
+    let portfolio_path = temp.0.join("portfolio.json");
+    fs::write(
+        &portfolio_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "capital_usd": 100000.0,
+            "allocated_capital_usd": 50000.0,
+            "allocations": [
+                {
+                    "canonical_asset": "BTC",
+                    "long_venue": "mexc_spot",
+                    "short_venue": "lighter",
+                    "notional_usd": 30000.0
+                },
+                {
+                    "canonical_asset": "ETH",
+                    "long_venue": "gate_perp",
+                    "short_venue": "hl_perp",
+                    "notional_usd": 20000.0
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out_dir = temp.0.join("out");
+    let out = run(cli()
+        .args(["global-margin", "--portfolio-file"])
+        .arg(&portfolio_path)
+        .args(["--perp-leverage", "3", "--json", "--reports-dir"])
+        .arg(&out_dir));
+    success(&out);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["orders_submitted"], false);
+    assert_eq!(report["all_within_liq_buffer"], true);
+    assert_eq!(report["positions"].as_array().unwrap().len(), 2);
+    assert_eq!(report["directional_shocks"].as_array().unwrap().len(), 6);
+    let run_dir = fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(run_dir.join("global_margin.json").exists());
+    assert!(run_dir.join("global_margin.md").exists());
+
+    let bad = temp.0.join("bad_out");
+    refusal(
+        &run(cli()
+            .args(["global-margin", "--portfolio-file"])
+            .arg(&portfolio_path)
+            .args(["--perp-leverage", "1", "--reports-dir"])
+            .arg(&bad)),
+        "perp-leverage",
+    );
+    assert!(!bad.exists());
 }

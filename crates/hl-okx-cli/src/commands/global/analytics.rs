@@ -247,3 +247,40 @@ pub(crate) fn global_regime(args: GlobalRegimeArgs) -> Result<i32> {
     );
     Ok(0)
 }
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalMarginArgs {
+    #[arg(long)]
+    portfolio_file: PathBuf,
+    #[arg(long, default_value_t = 3., allow_negative_numbers = true)]
+    perp_leverage: f64,
+    #[arg(long, default_value_t = 25., allow_negative_numbers = true)]
+    min_liq_distance_pct: f64,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    reports_dir: Option<PathBuf>,
+}
+
+pub(crate) fn global_margin(args: GlobalMarginArgs) -> Result<i32> {
+    use hl_okx_core::global::margin::{run_margin, MarginConfig};
+    let report = run_margin(
+        &args.portfolio_file,
+        MarginConfig {
+            perp_target_leverage: args.perp_leverage,
+            min_liquidation_distance_pct: args.min_liq_distance_pct,
+            ..Default::default()
+        },
+        &load_config(None)?.repo_root,
+        args.reports_dir.as_deref(),
+    )?;
+    println!(
+        "{}",
+        if args.json {
+            report.json()?
+        } else {
+            report.markdown()?
+        }
+    );
+    Ok(0)
+}

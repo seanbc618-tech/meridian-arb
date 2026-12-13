@@ -6,6 +6,7 @@ use super::{
     correlation::{evaluate_correlation, CorrelationConfig},
     desk_brief::{run_desk_brief, DeskBriefInputs},
     doctor::run_global_doctor,
+    margin::{evaluate_margin, MarginConfig},
     preflight::{fetch_preflight, render_saved_preflight, validate_config, PreflightConfig},
     rebalance::{
         load_positions, parse_live_gates, plan_rebalance, positions, PositionSpec, RebalanceAction,
@@ -38,6 +39,7 @@ pub struct GlobalCycleConfig {
     pub min_entry_basis_bps: Option<f64>,
     pub skip_walk_forward: bool,
     pub stress: StressConfig,
+    pub margin: MarginConfig,
     pub current_file: Option<PathBuf>,
     pub rebalance: RebalanceConfig,
     pub hip3_dex: String,
@@ -60,6 +62,7 @@ impl Default for GlobalCycleConfig {
             min_entry_basis_bps: None,
             skip_walk_forward: false,
             stress: StressConfig::default(),
+            margin: MarginConfig::default(),
             current_file: None,
             rebalance: RebalanceConfig::default(),
             hip3_dex: "xyz".into(),
@@ -79,6 +82,9 @@ pub struct CycleManifest {
     pub oos_net_usd: Option<f64>,
     pub allocated_capital_usd: f64,
     pub stress_within_limit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_liq_distance_pct: Option<f64>,
+    pub margin_all_within_buffer: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_independent_bets: Option<f64>,
     pub preflight_ready: u64,
@@ -139,6 +145,7 @@ pub fn run_global_cycle(
     };
     walk_cfg.validate()?;
     cfg.stress.validate()?;
+    cfg.margin.validate()?;
     cfg.rebalance.validate()?;
     let preflight_cfg = PreflightConfig {
         hip3_dexs: vec![cfg.hip3_dex.clone()],
@@ -195,10 +202,9 @@ pub fn run_global_cycle(
         .then(|| run_walk_forward_eval(&archives, &walk_cfg))
         .transpose()?;
     let portfolio = allocate_basis_portfolio(&archives, &cfg.portfolio)?;
-    let stress = evaluate_stress(
-        &serde_json::from_value(serde_json::to_value(&portfolio)?)?,
-        cfg.stress,
-    )?;
+    let portfolio_json = serde_json::to_value(&portfolio)?;
+    let stress = evaluate_stress(&serde_json::from_value(portfolio_json.clone())?, cfg.stress)?;
+    let margin = evaluate_margin(&serde_json::from_value(portfolio_json)?, cfg.margin)?;
     let targets: Vec<_> = portfolio
         .allocations
         .iter()
@@ -273,6 +279,14 @@ pub fn run_global_cycle(
         "global_stress",
         &stress,
         Some(stress.markdown()?),
+    )?;
+    write_stage(
+        &dir,
+        &mut files,
+        "margin",
+        "global_margin",
+        &margin,
+        Some(margin.markdown()?),
     )?;
     let pre = if let Some(bytes) = offline_bytes {
         let name = "global_preflight.json";
@@ -360,6 +374,8 @@ pub fn run_global_cycle(
         oos_net_usd: walk.map(|r| r.total_oos_combined_net_usd),
         allocated_capital_usd: portfolio.allocated_capital_usd,
         stress_within_limit: stress.market_shocks_within_limit,
+        worst_liq_distance_pct: margin.worst_liq_distance_pct,
+        margin_all_within_buffer: margin.all_within_liq_buffer,
         effective_independent_bets: correlation.map(|r| r.effective_independent_bets),
         preflight_ready: ready,
         rebalance_approved_turnover_usd: rebalance.total_turnover_usd,

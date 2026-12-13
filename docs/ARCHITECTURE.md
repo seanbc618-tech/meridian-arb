@@ -294,8 +294,18 @@ quote. Unrecognized venues with positive notional fail closed. Quote exposure
 models quote denominations and does not infer exchange margin collateral.
 
 The pure alert evaluator checks metrics from existing offline reports. The
-cycle has nine report stages, producing 19 files including the manifest for a
-full run with allocations and walk-forward enabled.
+cycle has ten report stages (including `global-margin`), producing 21 files
+including the manifest for a full run with allocations and walk-forward enabled.
+
+### Asymmetric margin & liquidation tiers
+
+`global/margin/` (`mod.rs`, `tiers.rs`, `tests.rs`) evaluates exported portfolios
+offline with exact asymmetric collateral: all 16 spot venues require 1× cash
+funding with zero liquidation risk, while perpetual venues apply conservative
+notional-tiered initial and maintenance margin schedules (separating crypto
+perps from RWA/oracle perps). It computes exact per-leg liquidation distances
+and simulates uniform +20/+35/+50% rally and -20/-35/-50% crash cross-venue
+top-up deficits against unallocated cash reserves.
 
 Inverse-volatility allocation admits candidates by the existing rank and
 quality gates, then grows their notionals together in inverse proportion to

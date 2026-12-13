@@ -133,6 +133,10 @@ pub(crate) struct GlobalStressArgs {
     portfolio: PathBuf,
     #[arg(long, default_value_t = 2., allow_negative_numbers = true)]
     leverage: f64,
+    #[arg(long, default_value_t = 3., allow_negative_numbers = true)]
+    perp_leverage: f64,
+    #[arg(long, default_value_t = 25., allow_negative_numbers = true)]
+    min_liq_distance_pct: f64,
     #[arg(long, default_value_t = 5., allow_negative_numbers = true)]
     max_loss_pct: f64,
     #[arg(long)]
@@ -217,6 +221,10 @@ pub(crate) struct GlobalCycleArgs {
     skip_walk_forward: bool,
     #[arg(long, default_value_t = 2., allow_negative_numbers = true)]
     leverage: f64,
+    #[arg(long, default_value_t = 3., allow_negative_numbers = true)]
+    perp_leverage: f64,
+    #[arg(long, default_value_t = 25., allow_negative_numbers = true)]
+    min_liq_distance_pct: f64,
     #[arg(long, default_value_t = 5., allow_negative_numbers = true)]
     max_loss_pct: f64,
     #[arg(long)]
@@ -275,6 +283,7 @@ impl GlobalCycleArgs {
 pub(crate) fn global_cycle(args: GlobalCycleArgs) -> Result<i32> {
     use hl_okx_core::global::{
         cycle::{run_global_cycle, GlobalCycleConfig},
+        margin::MarginConfig,
         rebalance::RebalanceConfig,
         stress::StressConfig,
     };
@@ -291,6 +300,11 @@ pub(crate) fn global_cycle(args: GlobalCycleArgs) -> Result<i32> {
         stress: StressConfig {
             assumed_leverage: args.leverage,
             max_tolerable_loss_pct: args.max_loss_pct,
+        },
+        margin: MarginConfig {
+            perp_target_leverage: args.perp_leverage,
+            min_liquidation_distance_pct: args.min_liq_distance_pct,
+            ..Default::default()
         },
         current_file: args.current_file,
         rebalance: RebalanceConfig {
