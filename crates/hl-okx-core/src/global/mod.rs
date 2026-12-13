@@ -11,6 +11,7 @@ pub mod correlation;
 pub mod cycle;
 pub mod desk_brief;
 pub mod doctor;
+pub mod friction;
 pub mod margin;
 pub mod model;
 pub mod portfolio;

@@ -362,3 +362,19 @@ owner PID in `.lock`. It checks the checkpoint against journal replay,
 discards a partial final snapshot row, and regenerates the derived events
 and checkpoint. Offline replay and the completed-run tearsheet use the
 same engine without a market-data client.
+
+### Institutional margin, liquidation & trading friction
+
+`global/margin/` models conservative per-venue margin tiers across all 42
+venues (1× cash collateral on spot venues vs tiered initial/maintenance margin
+on crypto and RWA perpetuals), exact long and short liquidation distances, and
+±20/35/50% directional rally/crash top-up shock tables. `global-cycle` invokes
+`global/margin/` automatically after portfolio allocation, producing 21
+deterministic files per run.
+
+`global/friction/` decouples pure zero-IO impact/capacity modeling
+(`impact.rs`) and cross-venue settlement latency (`transfer.rs`) from live book
+fetching (`preflight/live.rs::fetch_live_books`). `global-friction` evaluates
+non-linear L2 VWAP slippage across `[1k, 5k, 10k, 25k, 50k, 100k, 250k]` USD
+rungs and dead-capital transfer drag across rebalance plans with zero order
+submission.

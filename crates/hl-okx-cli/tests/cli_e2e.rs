@@ -3104,3 +3104,61 @@ fn global_margin_offline_and_prevalidation() {
     );
     assert!(!bad.exists());
 }
+
+#[test]
+fn global_friction_offline_and_prevalidation() {
+    let temp = Temp::new();
+    let rebalance_path = temp.0.join("rebalance.json");
+    fs::write(
+        &rebalance_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "instructions": [
+                {
+                    "canonical_asset": "BTC",
+                    "long_venue": "coinbase_spot",
+                    "short_venue": "lighter",
+                    "action": "open",
+                    "delta_notional_usd": 25000.0,
+                    "estimated_cost_usd": 12.5
+                },
+                {
+                    "canonical_asset": "ETH",
+                    "long_venue": "mexc_spot",
+                    "short_venue": "extended_perp",
+                    "action": "increase",
+                    "delta_notional_usd": 15000.0,
+                    "estimated_cost_usd": 5.0
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out_dir = temp.0.join("out");
+    let out = run(cli()
+        .args(["global-friction", "--rebalance-file"])
+        .arg(&rebalance_path)
+        .args(["--opportunity-apr-pct", "6", "--json", "--reports-dir"])
+        .arg(&out_dir));
+    success(&out);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["orders_submitted"], false);
+    assert_eq!(report["transfer_rows"].as_array().unwrap().len(), 2);
+    assert!((report["total_turnover_usd"].as_f64().unwrap() - 40_000.0).abs() < 1e-6);
+    assert!(report["total_dead_capital_drag_usd"].as_f64().unwrap() > 0.0);
+    let run_dir = fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(run_dir.join("global_friction.json").exists());
+    assert!(run_dir.join("global_friction.md").exists());
+
+    let bad = temp.0.join("bad_friction_out");
+    refusal(
+        &run(cli().args(["global-friction", "--reports-dir"]).arg(&bad)),
+        "provide --rebalance-file and/or --live-targets",
+    );
+    assert!(!bad.exists());
+}

@@ -1967,3 +1967,111 @@ fn margin_tiers_and_liquidation_invariants() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn friction_impact_and_transfer_invariants() -> Result<()> {
+    use hl_okx_core::{
+        global::{
+            friction::{
+                evaluate_pair_impact, evaluate_transfer_drag, venue_transfer_hours, FrictionConfig,
+                PairBookInput, RebalanceFrictionInput, RebalanceTradeRow, DEFAULT_LADDER_USD,
+            },
+            venues::VENUES,
+        },
+        types::Level,
+    };
+    let mut rng = SplitMix64(SEED ^ 0xF1C7_10AA);
+    for id in VENUES {
+        let h = venue_transfer_hours(id.as_str())?;
+        assert!(h.is_finite() && h > 0. && h <= 24.);
+    }
+    for _ in 0..128 {
+        let base_px = rng.range(10., 100_000.);
+        let mut long_asks = Vec::new();
+        let mut short_bids = Vec::new();
+        let mut ask = base_px;
+        let mut bid = base_px * (1. + rng.range(-0.002, 0.003));
+        for _ in 0..10 {
+            let ask_notional = rng.range(2_000., 60_000.);
+            let bid_notional = rng.range(2_000., 60_000.);
+            long_asks.push(Level {
+                px: ask,
+                sz_base: ask_notional / ask,
+            });
+            short_bids.push(Level {
+                px: bid,
+                sz_base: bid_notional / bid,
+            });
+            ask *= 1. + rng.range(0.0001, 0.0025);
+            bid *= 1. - rng.range(0.0001, 0.0025);
+        }
+        let input = PairBookInput {
+            canonical_asset: "BTC".into(),
+            long_venue: "mexc_spot".into(),
+            short_venue: "lighter".into(),
+            long_fee_bps: rng.range(0., 12.),
+            short_fee_bps: rng.range(0., 8.),
+            live_funding_apr_pct: Some(rng.range(-5., 40.)),
+            long_ask_levels_usd: long_asks,
+            short_bid_levels_usd: short_bids,
+        };
+        let rep = evaluate_pair_impact(
+            &input,
+            &DEFAULT_LADDER_USD,
+            rng.range(1., 25.),
+            rng.range(7., 90.),
+        )?;
+        let filled: Vec<_> = rep.rungs.iter().filter(|r| r.filled).collect();
+        for w in filled.windows(2) {
+            assert!(
+                w[1].market_impact_bps.unwrap() + 1e-9 >= w[0].market_impact_bps.unwrap(),
+                "impact must be monotonic non-decreasing"
+            );
+            assert!(
+                w[1].capacity_net_apr_pct.unwrap() <= w[0].capacity_net_apr_pct.unwrap() + 1e-9,
+                "capacity net APR must be monotonic non-increasing"
+            );
+        }
+        assert!(
+            rep.max_capacity_within_impact_usd
+                <= rep.long_visible_depth_usd.min(rep.short_visible_depth_usd) + 1e-6
+        );
+
+        let trades = RebalanceFrictionInput {
+            instructions: vec![
+                RebalanceTradeRow {
+                    canonical_asset: "BTC".into(),
+                    long_venue: "coinbase_spot".into(),
+                    short_venue: "lighter".into(),
+                    action: "open".into(),
+                    delta_notional_usd: rng.range(1_000., 80_000.),
+                    estimated_cost_usd: rng.range(0., 200.),
+                },
+                RebalanceTradeRow {
+                    canonical_asset: "ETH".into(),
+                    long_venue: "mexc_spot".into(),
+                    short_venue: "extended_perp".into(),
+                    action: "increase".into(),
+                    delta_notional_usd: rng.range(1_000., 80_000.),
+                    estimated_cost_usd: rng.range(0., 200.),
+                },
+            ],
+        };
+        let drag = evaluate_transfer_drag(
+            &trades,
+            FrictionConfig {
+                opportunity_apr_pct: rng.range(0., 20.),
+                ..Default::default()
+            },
+        )?;
+        assert!(!drag.orders_submitted);
+        assert!(
+            (drag.total_fee_cost_usd + drag.total_dead_capital_drag_usd
+                - drag.total_all_in_cost_usd)
+                .abs()
+                < 1e-9
+        );
+        assert!(drag.transfer_rows[0].transfer_hours >= drag.transfer_rows[1].transfer_hours);
+    }
+    Ok(())
+}

@@ -537,3 +537,14 @@ margin), exact long/short liquidation distance %, portfolio capital efficiency,
 and ±20/35/50% directional rally/crash top-up deficits. `global-cycle` also
 runs `global-margin` automatically (`--perp-leverage`, `--min-liq-distance-pct`),
 producing 21 deterministic files per full cycle.
+
+### Non-linear L2 impact ladder & transfer drag
+
+```sh
+hl-okx-arb global-friction --rebalance-file <REBALANCE_JSON> --opportunity-apr-pct 6 --json --reports-dir /tmp/global-friction
+hl-okx-arb global-friction --live-targets <TARGETS_JSON> --max-impact-bps 10 --hold-days 30 --json --reports-dir /tmp/global-friction
+```
+
+`global-friction` combines offline cross-venue transfer latency & dead-capital
+drag (`--rebalance-file`) with live non-linear L2 order-book VWAP capacity
+ladders across `$1k → $250k` (`--live-targets`, public books only, zero orders).

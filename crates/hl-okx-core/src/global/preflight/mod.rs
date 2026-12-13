@@ -493,7 +493,7 @@ fn render_preflight(ready: usize, requested: usize, rows: &[TargetPreflightRow])
 }
 
 mod live;
-pub(super) use live::fetch_preflight;
 pub use live::run_global_preflight;
+pub(super) use live::{fetch_live_books, fetch_preflight};
 #[cfg(test)]
 mod tests;

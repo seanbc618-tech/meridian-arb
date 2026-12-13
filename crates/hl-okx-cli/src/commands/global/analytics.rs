@@ -284,3 +284,45 @@ pub(crate) fn global_margin(args: GlobalMarginArgs) -> Result<i32> {
     );
     Ok(0)
 }
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalFrictionArgs {
+    #[arg(long)]
+    rebalance_file: Option<PathBuf>,
+    #[arg(long)]
+    live_targets: Option<PathBuf>,
+    #[arg(long, default_value_t = 6., allow_negative_numbers = true)]
+    opportunity_apr_pct: f64,
+    #[arg(long, default_value_t = 10., allow_negative_numbers = true)]
+    max_impact_bps: f64,
+    #[arg(long, default_value_t = 30., allow_negative_numbers = true)]
+    hold_days: f64,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    reports_dir: Option<PathBuf>,
+}
+
+pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
+    use hl_okx_core::global::friction::{run_friction, FrictionConfig};
+    let report = run_friction(
+        &load_config(None)?,
+        args.rebalance_file.as_deref(),
+        args.live_targets.as_deref(),
+        FrictionConfig {
+            opportunity_apr_pct: args.opportunity_apr_pct,
+            max_impact_bps: args.max_impact_bps,
+            hold_days: args.hold_days,
+        },
+        args.reports_dir.as_deref(),
+    )?;
+    println!(
+        "{}",
+        if args.json {
+            report.json()?
+        } else {
+            report.markdown()?
+        }
+    );
+    Ok(0)
+}

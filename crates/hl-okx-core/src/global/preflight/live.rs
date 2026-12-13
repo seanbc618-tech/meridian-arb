@@ -23,11 +23,21 @@ pub fn run_global_preflight(
     Ok(report)
 }
 
-pub(in crate::global) fn fetch_preflight(
+struct LiveBundle {
+    targets: Vec<Target>,
+    snapshots: PreflightSnapshots,
+    candidates: Vec<Result<Opportunity, Vec<String>>>,
+    rates: BTreeMap<String, f64>,
+    books: PreflightBooks,
+    funding: FundingUpdates,
+    ts_ms: i64,
+}
+
+fn fetch_live_bundle(
     config: &Config,
     input: &[PositionSpec],
     cfg: &PreflightConfig,
-) -> Result<PreflightReport> {
+) -> Result<LiveBundle> {
     let targets = prepare(config, input, cfg)?;
     let http = PublicClient::new()?;
     let ts_ms = chrono::Utc::now().timestamp_millis();
@@ -124,8 +134,93 @@ pub(in crate::global) fn fetch_preflight(
                 .map_err(|e| format!("{e:#}"))
         });
     }
-    let report = assemble(
-        &targets, &snapshots, candidates, &rates, &books, &funding, ts_ms,
-    );
-    Ok(report)
+    Ok(LiveBundle {
+        targets,
+        snapshots,
+        candidates,
+        rates,
+        books,
+        funding,
+        ts_ms,
+    })
+}
+
+pub(in crate::global) fn fetch_preflight(
+    config: &Config,
+    input: &[PositionSpec],
+    cfg: &PreflightConfig,
+) -> Result<PreflightReport> {
+    let b = fetch_live_bundle(config, input, cfg)?;
+    Ok(assemble(
+        &b.targets,
+        &b.snapshots,
+        b.candidates,
+        &b.rates,
+        &b.books,
+        &b.funding,
+        b.ts_ms,
+    ))
+}
+
+pub(in crate::global) fn fetch_live_books(
+    config: &Config,
+    input: &[PositionSpec],
+    cfg: &PreflightConfig,
+) -> Result<(Vec<super::super::friction::PairBookInput>, Vec<String>)> {
+    let b = fetch_live_bundle(config, input, cfg)?;
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for (t, cand) in b.targets.iter().zip(b.candidates) {
+        let label = format!("{} {}->{}", t.key.0, t.key.1, t.key.2);
+        let op = match cand {
+            Ok(op) => op,
+            Err(issues) => {
+                errors.push(format!("{label}: {}", issues.join("; ")));
+                continue;
+            }
+        };
+        let (Some(long_fee), Some(short_fee)) = (op.long_leg.taker_bps, op.short_leg.taker_bps)
+        else {
+            errors.push(format!("{label}: taker fee unavailable"));
+            continue;
+        };
+        let extract = |q: &MarketQuote, buy: bool| -> Result<Vec<crate::types::Level>, String> {
+            let book = b
+                .books
+                .get(&book_key(q))
+                .ok_or_else(|| "book unavailable".to_owned())?
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let rate = *b
+                .rates
+                .get(&q.quote_currency.to_ascii_uppercase())
+                .ok_or_else(|| format!("USD FX unavailable for {}", q.quote_currency))?;
+            super::super::scoring::usd_levels(book, buy, rate).map_err(|e| format!("{e:#}"))
+        };
+        match (extract(&op.long_leg, true), extract(&op.short_leg, false)) {
+            (Ok(long_ask_levels_usd), Ok(short_bid_levels_usd)) => {
+                out.push(super::super::friction::PairBookInput {
+                    canonical_asset: t.key.0.clone(),
+                    long_venue: t.key.1.clone(),
+                    short_venue: t.key.2.clone(),
+                    long_fee_bps: long_fee,
+                    short_fee_bps: short_fee,
+                    live_funding_apr_pct: op.indicative_funding_apr_pct,
+                    long_ask_levels_usd,
+                    short_bid_levels_usd,
+                });
+            }
+            (long_res, short_res) => {
+                let msgs: Vec<_> = [
+                    long_res.err().map(|e| format!("long: {e}")),
+                    short_res.err().map(|e| format!("short: {e}")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                errors.push(format!("{label}: {}", msgs.join("; ")));
+            }
+        }
+    }
+    Ok((out, errors))
 }
