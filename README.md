@@ -4,7 +4,7 @@
 
 **Meridian** is a pure-Rust, read-only **global multi-asset arbitrage operating system** — spanning discovery, mark-to-market basis backtesting, zero-lookahead walk-forward OOS research, 7×24 multi-venue paper trading, institutional margin/liquidation & L2 capacity friction modeling, and L2 pre-trade verification across **42 crypto & RWA (tokenized US equities, ETFs, commodities, FX) venues worldwide**.
 
-> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `354/354` offline workspace tests passing.
+> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `357/357` offline workspace tests passing.
 
 ---
 
@@ -14,7 +14,7 @@
 - **True Hourly Basis + Settled Funding MTM**: Full-coverage 60–90 day historical engines across **37 funding-carry venues** and **34 hourly candle basis-MTM venues** — supporting 15-venue **Crypto Spot-Perp Cash & Carry** (including 5 bps taker `mexc_spot`, `bingx_spot`, `poloniex_spot`, `xt_spot`, & fiat-USD `coinbase_spot` / `bitfinex_spot` / `cryptocom_spot`, strictly Spot-long-only) and cross-venue Perp-Perp / RWA spreads.
 - **Zero-Lookahead Walk-Forward, Risk-Parity (`inv-vol`), Regime & Persistence Gating**: Rolling out-of-sample portfolio simulation (`--carry-over` delta-turnover fees, exact water-filling `--weight-mode inv-vol`, causal `--min-entry-basis-bps`, `--min-persistence-pct`, `--max-pair-corr`, `--max-quote-mismatch-pct`, `--min-regime`), AR(1) funding half-life & regime classification (`global-regime`), synchronized hourly MTM correlation (`global-correlation`), and a 4-pillar Tier A / B / C scorer.
 - **Institutional Margin/Liquidation & L2 Capacity Friction (`global-margin` / `global-friction`)**: Conservative 42-venue tiered collateral (1× cash spot vs tiered perp IMR/MMR), exact long/short liquidation distance, ±20/35/50% directional rally/crash top-up shock tables, live `$1k → $250k` non-linear L2 VWAP impact ladders, and cross-venue transfer dead-capital drag.
-- **One-Command Institutional Desk Cycle (`global-cycle`) & 7×24 Paper Daemon (`global-paper`)**: Chains Scorecard → Walk-Forward OOS → Basis Portfolio → Margin & Liquidation Tiers (`global-margin`) → Scenario + Stablecoin Depeg Stress (`global-stress`) → Hourly MTM Correlation (`global-correlation`) → Live L2 Preflight → Dual-Gated Rebalance → 6-Pillar Desk Brief → Threshold Alerts (`global-alerts`) into one atomic, **21-file byte-identical** replayable `run_*` directory, paired with a PID-locked, crash-recoverable 7×24 multi-venue paper engine.
+- **One-Command Institutional Desk Cycle (`global-cycle`), 7×24 Paper Daemon (`global-paper`) & Interactive HTML Dashboard (`global-dashboard`)**: Chains Scorecard → Walk-Forward OOS → Basis Portfolio → Margin & Liquidation Tiers (`global-margin`) → Scenario + Stablecoin Depeg Stress (`global-stress`) → Hourly MTM Correlation (`global-correlation`) → Live L2 Preflight → Dual-Gated Rebalance → 6-Pillar Desk Brief → Threshold Alerts (`global-alerts`) → Zero-CDN Dark-Mode HTML Desk (`global_dashboard.html`) into one atomic, **22-file byte-identical** replayable `run_*` directory, paired with a PID-locked, crash-recoverable 7×24 multi-venue paper engine.
 - **Locked Legacy Parity**: Fully preserves the original 24h-validated Hyperliquid × OKX deterministic paper-trading, L2 replay, and stress-testing suite in strict isolation.
 
 ---
@@ -61,7 +61,7 @@ Deep engineering notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and 
 Requires **Rust 1.88+** (verified on `rustc 1.100.1`). Run all commands from the repository root.
 
 ```bash
-# 1. Offline verification (354 tests, zero network, frozen archives untouched)
+# 1. Offline verification (357 tests, zero network, frozen archives untouched)
 cargo test --workspace --locked
 cargo run -p hl-okx-arb --locked -- global-doctor
 ./paper/run.sh doctor
@@ -133,7 +133,8 @@ cargo run -p hl-okx-arb --locked -- global-cycle \
 | `global-desk-brief` | Offline | Synthesize Scorecard, Walk-Forward, Stress, Correlation, Preflight & Rebalance into a 6-pillar executive tearsheet |
 | `global-alerts` | Offline | Machine-readable threshold monitoring (`ok`/`warn`/`critical`, optional `--fail-on-critical` CI exit code) over cycle or pillar JSON reports |
 | `global-paper` / `global-paper-report` | Live / Offline | 7×24 multi-venue read-only paper-trading daemon (PID lock, atomic resume, L2 entry/exit VWAP, sticky 8% hard circuit, bit-identical `--replay-snapshots`) & offline diagnostic tearsheet |
-| `global-cycle` | Live / Offline | One-command 10-stage institutional desk cycle (21 files, including `global-margin`) with byte-identical `--offline-preflight` replay |
+| `global-dashboard` | Offline | Zero-dependency, zero-CDN dark-mode single-file interactive HTML trading desk (`global_dashboard.html`) combining `global-cycle`, `global-paper`, and `global-friction` with 5 pure-SVG charts |
+| `global-cycle` | Live / Offline | One-command 11-stage institutional desk cycle (22 files, including `global-margin` & `global_dashboard.html`) with byte-identical `--offline-preflight` replay |
 
 ### Legacy Hyperliquid × OKX Paper & Replay Suite (`./paper/run.sh <cmd>`)
 
