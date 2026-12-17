@@ -62,7 +62,11 @@ fn book(doc: &Value) -> Result<Book> {
 impl GlobalVenueAdapter for WeexPerpAdapter {
     fn id(&self) -> GlobalVenueId { GlobalVenueId::WeexPerp }
     fn fetch_snapshot(&self, cfg: &Config, client: &PublicClient) -> Result<VenueSnapshot> {
-        let info = client.get_json(&format!("{ROOT}/exchangeInfo"), TIMEOUT)?;
+        let info = client.get_json_cached(
+            &format!("{ROOT}/exchangeInfo"),
+            TIMEOUT,
+            std::time::Duration::from_secs(3600),
+        )?;
         let ticks = client.get_json(&format!("{ROOT}/ticker/bookTicker"), TIMEOUT)?;
         let premiums = client.get_json(&format!("{ROOT}/premiumIndex"), TIMEOUT)?;
         parse(cfg, &info, &ticks, &premiums)

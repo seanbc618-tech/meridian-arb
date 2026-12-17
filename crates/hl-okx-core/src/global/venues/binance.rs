@@ -86,7 +86,11 @@ impl GlobalVenueAdapter for BinancePerpAdapter {
     }
     fn fetch_snapshot(&self, cfg: &Config, client: &PublicClient) -> Result<VenueSnapshot> {
         let get = |path| client.get_json(&format!("{ROOT}/{path}"), TIMEOUT);
-        let info = get("exchangeInfo")?;
+        let info = client.get_json_cached(
+            &format!("{ROOT}/exchangeInfo"),
+            TIMEOUT,
+            std::time::Duration::from_secs(3600),
+        )?;
         let tickers = get("ticker/bookTicker")?;
         let marks = get("premiumIndex")?;
         let funding = get("fundingInfo")?;

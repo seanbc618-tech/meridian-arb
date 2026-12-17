@@ -3,7 +3,9 @@
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     io::Read,
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -89,6 +91,33 @@ impl PublicClient {
 
     pub fn get_json(&self, url: &str, timeout: Duration) -> Result<Value> {
         self.request_json(url, None, timeout)
+    }
+
+    /// Fetch static public metadata JSON with a process-wide in-memory TTL cache.
+    pub fn get_json_cached(
+        &self,
+        url: &str,
+        timeout: Duration,
+        ttl: Duration,
+    ) -> Result<Arc<Value>> {
+        static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Arc<Value>)>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if !ttl.is_zero() {
+            if let Ok(guard) = cache.lock() {
+                if let Some((fetched_at, val)) = guard.get(url) {
+                    if fetched_at.elapsed() < ttl {
+                        return Ok(Arc::clone(val));
+                    }
+                }
+            }
+        }
+        let fresh = Arc::new(self.get_json(url, timeout)?);
+        if !ttl.is_zero() {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(url.to_owned(), (Instant::now(), Arc::clone(&fresh)));
+            }
+        }
+        Ok(fresh)
     }
 
     pub fn post_json(&self, url: &str, body: &Value, timeout: Duration) -> Result<Value> {
@@ -394,6 +423,39 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("attempt 1"));
         assert_eq!(worker.join().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn get_json_cached_reuses_within_ttl_and_advertises_gzip() -> Result<()> {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/cached", listener.local_addr()?);
+        let server = thread::spawn(move || -> String {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = r#"{"ok":true}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            req
+        });
+        let client = PublicClient::new_no_proxy()?;
+        let a = client.get_json_cached(&url, Duration::from_secs(2), Duration::from_secs(60))?;
+        let b = client.get_json_cached(&url, Duration::from_secs(2), Duration::from_secs(60))?;
+        assert_eq!(a["ok"], true);
+        assert_eq!(b["ok"], true);
+        let raw_req = server.join().unwrap();
+        assert!(
+            raw_req
+                .to_ascii_lowercase()
+                .contains("accept-encoding: gzip"),
+            "reqwest must advertise gzip: {raw_req}"
+        );
         Ok(())
     }
 }

@@ -41,7 +41,11 @@ fn book(doc: &Value) -> Result<Book> {
 impl GlobalVenueAdapter for BinanceSpotAdapter {
     fn id(&self) -> GlobalVenueId { GlobalVenueId::BinanceSpot }
     fn fetch_snapshot(&self, cfg: &Config, client: &PublicClient) -> Result<VenueSnapshot> {
-        let info = client.get_json(&format!("{ROOT}/exchangeInfo?permissions=SPOT"), TIMEOUT)?;
+        let info = client.get_json_cached(
+            &format!("{ROOT}/exchangeInfo?permissions=SPOT"),
+            TIMEOUT,
+            std::time::Duration::from_secs(3600),
+        )?;
         let tick = client.get_json(&format!("{ROOT}/ticker/bookTicker"), TIMEOUT)?;
         parse(cfg, &info, &tick)
     }
