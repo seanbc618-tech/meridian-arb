@@ -162,3 +162,131 @@ fn open_state_json_roundtrip_preserves_following_execution() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn exit_confirm_polls_debounces_transient_glitches_but_never_delays_hard_circuit() -> Result<()> {
+    let (target, mut obs) = route();
+    let cfg = GlobalPaperConfig {
+        exit_confirm_polls: 3,
+        min_hold_secs: 600,
+        ..GlobalPaperConfig::default()
+    };
+    let mut engine = GlobalPaperEngine::new(cfg)?;
+    engine.step(0, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+
+    // Transient funding flip for 2 polls after min_hold_secs must NOT close.
+    obs.live_funding_apr_pct = Some(-5.);
+    assert!(engine
+        .step(
+            600_000,
+            std::slice::from_ref(&target),
+            std::slice::from_ref(&obs)
+        )?
+        .iter()
+        .all(|e| e.kind != PaperActionKind::Close));
+    assert!(engine
+        .step(
+            660_000,
+            std::slice::from_ref(&target),
+            std::slice::from_ref(&obs)
+        )?
+        .iter()
+        .all(|e| e.kind != PaperActionKind::Close));
+    assert_eq!(engine.state().positions.len(), 1);
+
+    // One healthy poll resets exit_signal_streak back to 0.
+    obs.live_funding_apr_pct = Some(8.);
+    engine.step(
+        720_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert_eq!(
+        engine.state().positions["BTC|binance_spot|hl_perp"].exit_signal_streak,
+        0
+    );
+
+    // Three consecutive bad polls DO close cleanly.
+    obs.live_funding_apr_pct = Some(-5.);
+    for t in [780_000, 840_000] {
+        engine.step(t, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+        assert_eq!(engine.state().positions.len(), 1);
+    }
+    let events = engine.step(
+        900_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Close && e.reason == "funding_flip"));
+    assert!(engine.state().positions.is_empty());
+
+    // Hard circuit ALWAYS exits immediately on the first poll despite exit_confirm_polls=3 and min_hold_secs=600.
+    obs.live_funding_apr_pct = Some(10.);
+    engine.step(
+        1_000_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert_eq!(engine.state().positions.len(), 1);
+    obs.long_exit_vwap = Some(50.);
+    let events = engine.step(1_001_000, &[target], &[obs])?;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::HardCircuit));
+    assert!(engine.state().positions.is_empty());
+    Ok(())
+}
+
+#[test]
+fn reentry_cooldown_and_min_hold_prevent_whipsaw_churn() -> Result<()> {
+    let (target, mut obs) = route();
+    let cfg = GlobalPaperConfig {
+        exit_confirm_polls: 1,
+        min_hold_secs: 600,
+        reentry_cooldown_secs: 300,
+        max_hold_dd_bps: 80.,
+        ..GlobalPaperConfig::default()
+    };
+    let mut engine = GlobalPaperEngine::new(cfg)?;
+    engine.step(0, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+
+    // Position drawdown before min_hold_secs is ignored.
+    obs.long_exit_vwap = Some(99.0);
+    engine.step(
+        300_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert_eq!(engine.state().positions.len(), 1);
+
+    // At min_hold_secs, position drawdown closes and starts 300s cooldown.
+    let close_events = engine.step(
+        600_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert!(close_events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Close && e.reason == "position_drawdown"));
+    assert!(engine.state().positions.is_empty());
+
+    // Even when quote recovers at t=720s (< 600+300=900s), re-entry is blocked by cooldown.
+    obs.long_exit_vwap = Some(100.0);
+    let blocked = engine.step(
+        720_000,
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&obs),
+    )?;
+    assert!(blocked
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Blocked && e.reason == "reentry_cooldown"));
+    assert!(engine.state().positions.is_empty());
+
+    // At t=900s, cooldown expires and position re-opens cleanly.
+    let reopened = engine.step(900_000, &[target], &[obs])?;
+    assert!(reopened.iter().any(|e| e.kind == PaperActionKind::Open));
+    assert_eq!(engine.state().positions.len(), 1);
+    Ok(())
+}

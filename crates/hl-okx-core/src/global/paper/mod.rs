@@ -8,6 +8,61 @@ pub use engine::GlobalPaperEngine;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn default_exit_confirm_polls() -> u32 {
+    1
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PaperConfigOverrides {
+    pub max_hold_dd_bps: Option<f64>,
+    pub exit_live_apr_pct: Option<f64>,
+    pub min_live_apr_pct: Option<f64>,
+    pub min_live_exec_spread_bps: Option<f64>,
+    pub exit_confirm_polls: Option<u32>,
+    pub reentry_cooldown_secs: Option<u64>,
+    pub min_hold_secs: Option<u64>,
+}
+
+impl PaperConfigOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.max_hold_dd_bps.is_none()
+            && self.exit_live_apr_pct.is_none()
+            && self.min_live_apr_pct.is_none()
+            && self.min_live_exec_spread_bps.is_none()
+            && self.exit_confirm_polls.is_none()
+            && self.reentry_cooldown_secs.is_none()
+            && self.min_hold_secs.is_none()
+    }
+
+    pub fn apply(&self, cfg: &mut GlobalPaperConfig) {
+        if let Some(v) = self.max_hold_dd_bps {
+            cfg.max_hold_dd_bps = v;
+        }
+        if let Some(v) = self.exit_live_apr_pct {
+            cfg.exit_live_apr_pct = v;
+        }
+        if let Some(v) = self.min_live_apr_pct {
+            cfg.min_live_apr_pct = v;
+        }
+        if let Some(v) = self.min_live_exec_spread_bps {
+            cfg.min_live_exec_spread_bps = v;
+        }
+        if let Some(v) = self.exit_confirm_polls {
+            cfg.exit_confirm_polls = v;
+        }
+        if let Some(v) = self.reentry_cooldown_secs {
+            cfg.reentry_cooldown_secs = v;
+        }
+        if let Some(v) = self.min_hold_secs {
+            cfg.min_hold_secs = v;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GlobalPaperConfig {
     pub capital_usd: f64,
@@ -23,6 +78,12 @@ pub struct GlobalPaperConfig {
     pub hard_drawdown_pct: f64,
     pub max_funding_gap_secs: u64,
     pub extra_slip_bps: f64,
+    #[serde(default = "default_exit_confirm_polls")]
+    pub exit_confirm_polls: u32,
+    #[serde(default)]
+    pub reentry_cooldown_secs: u64,
+    #[serde(default)]
+    pub min_hold_secs: u64,
 }
 
 impl Default for GlobalPaperConfig {
@@ -41,6 +102,9 @@ impl Default for GlobalPaperConfig {
             hard_drawdown_pct: 8.,
             max_funding_gap_secs: 1800,
             extra_slip_bps: 2.,
+            exit_confirm_polls: 1,
+            reentry_cooldown_secs: 0,
+            min_hold_secs: 0,
         }
     }
 }
@@ -82,6 +146,10 @@ impl GlobalPaperConfig {
                 && self.extra_slip_bps.is_finite()
                 && self.extra_slip_bps >= 0.,
             "invalid gap or slippage"
+        );
+        ensure!(
+            self.exit_confirm_polls >= 1,
+            "exit-confirm-polls must be >= 1"
         );
         Ok(())
     }
@@ -193,6 +261,8 @@ pub struct GlobalPaperPosition {
     pub peak_unrealized_pnl_usd: f64,
     #[serde(with = "ledger::decimal")]
     pub current_dd_bps: f64,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub exit_signal_streak: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +293,8 @@ pub struct GlobalPaperState {
     pub last_ts_ms: Option<i64>,
     pub poll_count: u64,
     pub positions: BTreeMap<String, GlobalPaperPosition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cooldown_until_ms: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

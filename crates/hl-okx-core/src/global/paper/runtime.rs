@@ -3,8 +3,8 @@ use super::{
     ledger::{label, pair},
     observations_from_preflight,
     storage::{recover, regular_files, Lock},
-    GlobalPaperConfig, GlobalPaperEngine, GlobalPaperEvent, GlobalPaperState, PaperLegObservation,
-    PaperTarget,
+    GlobalPaperConfig, GlobalPaperEngine, GlobalPaperEvent, GlobalPaperState, PaperConfigOverrides,
+    PaperLegObservation, PaperTarget,
 };
 use crate::{
     download::report_directory,
@@ -32,6 +32,7 @@ pub struct PaperRunOptions {
     pub duration_seconds: u64,
     pub max_polls: Option<u64>,
     pub stop_on_hard_circuit: bool,
+    pub config_overrides: PaperConfigOverrides,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -247,10 +248,16 @@ pub fn run_live(
         false,
     )?;
     let cfg = if resume.is_some() {
+        ensure!(
+            options.config_overrides.is_empty(),
+            "cannot override paper risk parameters when resuming a run"
+        );
         regular_files(&dir)?;
         read_json(&dir.join("config.json"))?
     } else {
-        GlobalPaperConfig::default()
+        let mut cfg = GlobalPaperConfig::default();
+        options.config_overrides.apply(&mut cfg);
+        cfg
     };
     let mut engine = GlobalPaperEngine::new(cfg.clone())?;
     let preflight = PreflightConfig::default();
@@ -346,13 +353,28 @@ pub fn run_live(
 }
 
 pub fn replay(config: &Config, snapshots: &Path, reports_dir: &Path) -> Result<PathBuf> {
+    replay_with_overrides(
+        config,
+        snapshots,
+        reports_dir,
+        &PaperConfigOverrides::default(),
+    )
+}
+
+pub fn replay_with_overrides(
+    config: &Config,
+    snapshots: &Path,
+    reports_dir: &Path,
+    overrides: &PaperConfigOverrides,
+) -> Result<PathBuf> {
     let dest = resolve_output_dir(&config.repo_root, reports_dir, false)?;
     let cfg_path = snapshots.with_file_name("config.json");
-    let cfg = if cfg_path.exists() {
+    let mut cfg: GlobalPaperConfig = if cfg_path.exists() {
         read_json(&cfg_path)?
     } else {
         GlobalPaperConfig::default()
     };
+    overrides.apply(&mut cfg);
     let mut engine = GlobalPaperEngine::new(cfg.clone())?;
     for row in lines::<Snapshot>(snapshots)? {
         apply(&mut engine, &row?)?;

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use hl_okx_core::{
     config::load_config,
-    global::paper::{report, runtime},
+    global::paper::{report, runtime, PaperConfigOverrides},
 };
 use std::path::PathBuf;
 
@@ -31,17 +31,41 @@ pub(crate) struct GlobalPaperArgs {
     max_polls: Option<u64>,
     #[arg(long)]
     stop_on_hard_circuit: bool,
+    #[arg(long, allow_negative_numbers = true)]
+    max_hold_dd_bps: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    exit_live_apr_pct: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    min_live_apr_pct: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    min_live_exec_spread_bps: Option<f64>,
+    #[arg(long)]
+    exit_confirm_polls: Option<u32>,
+    #[arg(long)]
+    reentry_cooldown_secs: Option<u64>,
+    #[arg(long)]
+    min_hold_secs: Option<u64>,
 }
 
 pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
     let config = load_config(None)?;
+    let overrides = PaperConfigOverrides {
+        max_hold_dd_bps: args.max_hold_dd_bps,
+        exit_live_apr_pct: args.exit_live_apr_pct,
+        min_live_apr_pct: args.min_live_apr_pct,
+        min_live_exec_spread_bps: args.min_live_exec_spread_bps,
+        exit_confirm_polls: args.exit_confirm_polls,
+        reentry_cooldown_secs: args.reentry_cooldown_secs,
+        min_hold_secs: args.min_hold_secs,
+    };
     let dir = match (args.replay_snapshots, args.targets_file) {
-        (Some(input), None) => runtime::replay(
+        (Some(input), None) => runtime::replay_with_overrides(
             &config,
             &input,
             args.reports_dir
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("missing reports-dir"))?,
+            &overrides,
         )?,
         (None, Some(input)) => runtime::run_live(
             &config,
@@ -53,6 +77,7 @@ pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
                 duration_seconds: args.duration_seconds,
                 max_polls: args.max_polls,
                 stop_on_hard_circuit: args.stop_on_hard_circuit,
+                config_overrides: overrides,
             },
         )?,
         _ => anyhow::bail!("choose targets-file or replay-snapshots"),

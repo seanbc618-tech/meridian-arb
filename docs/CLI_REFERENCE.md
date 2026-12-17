@@ -519,10 +519,14 @@ Targets may be a position array with `target_notional_usd` or a portfolio
 report with `allocations` and `notional_usd`. Live mode defaults to 60-second
 polls and a 3,600-second run. Use `--duration-seconds` for longer sessions
 and `--stop-on-hard-circuit` to stop after a circuit trip. `--max-polls`
-counts polls in the current invocation. SIGINT and SIGTERM stop gracefully
+counts polls in the current invocation. Optional anti-whipsaw overrides
+(`--max-hold-dd-bps`, `--exit-live-apr-pct`, `--min-live-apr-pct`,
+`--min-live-exec-spread-bps`, `--exit-confirm-polls`, `--reentry-cooldown-secs`,
+`--min-hold-secs`) apply to new live runs and offline `--replay-snapshots` A/B
+sweeps (refused on `--resume-dir`). SIGINT and SIGTERM stop gracefully
 after the current poll. The runtime requires Unix directory locking and
 uses public data with zero orders. Replay uses the source directory's
-`config.json` when present and writes a fresh run. The report reads a
+`config.json` when present (plus any CLI overrides) and writes a fresh run. The report reads a
 completed run and writes JSON and Markdown there or into `--reports-dir`.
 
 ### Margin tiers & liquidation distance

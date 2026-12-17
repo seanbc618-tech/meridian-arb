@@ -35,6 +35,7 @@ impl GlobalPaperEngine {
                 last_ts_ms: None,
                 poll_count: 0,
                 positions: BTreeMap::new(),
+                cooldown_until_ms: BTreeMap::new(),
             },
         )
     }
@@ -120,30 +121,67 @@ impl GlobalPaperEngine {
         poll.circuits(&mut s);
         let mut stopped = BTreeSet::new();
         for key in s.positions.keys().cloned().collect::<Vec<_>>() {
-            let p = &s.positions[&key];
+            let (entry_ts_ms, current_dd_bps, notional_usd) = {
+                let p = &s.positions[&key];
+                (p.entry_ts_ms, p.current_dd_bps, p.notional_usd)
+            };
             let target = desired.get(&key).map_or(0., |(_, size)| *size);
             let o = observed.get(&key).copied();
-            let forced = if s.hard_circuit {
-                Some("hard_drawdown")
+            let age_ms = i128::from(ts_ms) - i128::from(entry_ts_ms);
+            let held_long_enough = age_ms >= i128::from(self.cfg.min_hold_secs) * 1_000;
+            let raw_signal = if s.hard_circuit {
+                Some(("hard_drawdown", true))
             } else if o.is_some_and(|o| has_hard_comparability_hazard(&o.warnings)) {
-                Some("comparability_hazard")
-            } else if p.current_dd_bps >= self.cfg.max_hold_dd_bps {
-                Some("position_drawdown")
-            } else if o
-                .and_then(|o| finite(o.live_funding_apr_pct))
-                .is_some_and(|apr| apr < self.cfg.exit_live_apr_pct)
+                Some(("comparability_hazard", false))
+            } else if held_long_enough && current_dd_bps >= self.cfg.max_hold_dd_bps {
+                Some(("position_drawdown", false))
+            } else if held_long_enough
+                && o.and_then(|o| finite(o.live_funding_apr_pct))
+                    .is_some_and(|apr| apr < self.cfg.exit_live_apr_pct)
             {
-                Some("funding_flip")
+                Some(("funding_flip", false))
             } else {
                 None
+            };
+            let forced = match raw_signal {
+                Some((reason, true)) => Some(reason),
+                Some((reason, false)) => {
+                    let streak = s
+                        .positions
+                        .get_mut(&key)
+                        .map(|pos| {
+                            pos.exit_signal_streak = pos.exit_signal_streak.saturating_add(1);
+                            pos.exit_signal_streak
+                        })
+                        .unwrap_or(0);
+                    (streak >= self.cfg.exit_confirm_polls).then_some(reason)
+                }
+                None => {
+                    if let Some(pos) = s.positions.get_mut(&key) {
+                        pos.exit_signal_streak = 0;
+                    }
+                    None
+                }
             };
             if let Some(reason) = forced {
                 stopped.insert(key.clone());
                 poll.reduce(&mut s, &key, 0., o, reason);
-            } else if target < p.notional_usd {
+                if !s.positions.contains_key(&key)
+                    && !s.hard_circuit
+                    && self.cfg.reentry_cooldown_secs > 0
+                {
+                    let until = i64::try_from(self.cfg.reentry_cooldown_secs)
+                        .ok()
+                        .and_then(|secs| secs.checked_mul(1_000))
+                        .and_then(|ms| ts_ms.checked_add(ms))
+                        .unwrap_or(i64::MAX);
+                    s.cooldown_until_ms.insert(key.clone(), until);
+                }
+            } else if target < notional_usd {
                 poll.reduce(&mut s, &key, target, o, "target_reduction");
             }
         }
+        s.cooldown_until_ms.retain(|_, until| *until > ts_ms);
         for (key, (k, target)) in desired {
             if s.soft_circuit || s.hard_circuit {
                 break;
@@ -153,6 +191,13 @@ impl GlobalPaperEngine {
             }
             let current = s.positions.get(&key).map_or(0., |p| p.notional_usd);
             if target <= current {
+                continue;
+            }
+            if s.cooldown_until_ms
+                .get(&key)
+                .is_some_and(|&until| ts_ms < until)
+            {
+                poll.record(&s, PaperActionKind::Blocked, Some(&key), "reentry_cooldown");
                 continue;
             }
             let room = headroom(&s, &self.cfg, &k)?;
@@ -365,6 +410,7 @@ impl Poll<'_> {
                 entry_fees_usd: fee,
                 peak_unrealized_pnl_usd: 0.,
                 current_dd_bps: 0.,
+                exit_signal_streak: 0,
             };
             mark(&mut p, self.ts_ms, exits);
             s.positions.insert(key.into(), p);
