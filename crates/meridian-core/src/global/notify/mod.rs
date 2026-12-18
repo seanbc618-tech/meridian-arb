@@ -3,7 +3,7 @@ pub mod format;
 
 use crate::http::{assert_public_url, PublicClient};
 use anyhow::{anyhow, ensure, Context, Result};
-pub use format::{parse_severity, NotifyEvent, Severity};
+pub use format::{parse_severity, NotifyEvent, NotifyFormat, Severity};
 use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
@@ -20,7 +20,7 @@ pub struct NotifyResult {
     pub payload: Value,
 }
 
-fn webhook(raw: &str) -> Result<Url> {
+pub(super) fn webhook(raw: &str) -> Result<Url> {
     ensure!(
         raw.starts_with("https://") || raw.starts_with("http://"),
         "webhook URL requires http:// or https://"
@@ -72,7 +72,11 @@ pub fn run_notify(
         let host = url.host_str().context("missing webhook host")?;
         redacted = Some(format!("{}://{host}/<redacted>", url.scheme()));
         if !dry_run && !skipped_below_threshold {
-            http_status = Some(PublicClient::new()?.post_notification(url, &payload)?);
+            http_status = Some(PublicClient::new()?.post_notification(
+                url,
+                &payload,
+                std::time::Duration::from_secs(10),
+            )?);
         }
     }
     Ok(NotifyResult {

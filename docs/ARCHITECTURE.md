@@ -394,6 +394,32 @@ appends `hot_reload_targets_failed:` with the cause to that snapshot's
 `preflight_errors`. The journal records the effective targets so replay never
 consults the changing file. Initial and resumed startup still require valid input.
 
+### Live paper alerts and offline journal packing
+
+`global/paper/hook.rs` validates the optional live destination with the
+`global/notify` URL and format checks before run initialization. After a
+successful checkpoint, the runtime forwards new circuit and forced close
+events. It forwards the stop summary after persisting `stop_summary.json`.
+The engine emits circuit events on transitions, so latched polls stay quiet.
+Recovery and offline replay never dispatch notifications. The run files
+contain no webhook settings.
+
+The polling thread applies the severity threshold and tries to enqueue each
+eligible alert without waiting. A single worker renders the existing generic,
+Slack or Telegram payload and makes one public-client POST with redirects
+disabled and a five-second timeout. A full 128-message queue drops the new
+alert. Failures produce redacted warnings. Shutdown waits up to five seconds
+in total for queued deliveries after the final checkpoint.
+
+`global/paper/pack.rs` reads journals in caller order. It checks the read-only
+schema, asset blacklist and nondecreasing timestamps before applying inclusive
+time bounds and filtering both targets and observations. The replay engine
+checks the renumbered rows as a single session. The packer keeps the encoded
+output in memory until validation succeeds, then syncs a same-directory
+temporary file and publishes it without replacing an existing file. It
+copies no state, configuration or events. Replay reconstructs them from
+the selected polls and its own risk parameters.
+
 ### Offline L2 calibration with `global-calibrate`
 
 `global/calibrate/mod.rs` reads each paper journal as a separate session using

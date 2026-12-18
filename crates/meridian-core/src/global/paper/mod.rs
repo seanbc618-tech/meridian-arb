@@ -1,6 +1,8 @@
 //! Pure paper execution and accounting using observed public L2 prices.
 mod engine;
+pub mod hook;
 mod ledger;
+pub mod pack;
 
 use super::preflight::PreflightReport;
 use anyhow::{ensure, Result};

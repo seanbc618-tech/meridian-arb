@@ -51,6 +51,8 @@ enum Cmd {
     GlobalPreflight(global::GlobalPreflightArgs),
     GlobalDoctor(global::GlobalDoctorArgs),
     GlobalPaper(global::GlobalPaperArgs),
+    /// Merge and filter recorded paper sessions into one replayable JSONL file.
+    GlobalPaperPack(global::GlobalPaperPackArgs),
     GlobalPaperReport(global::GlobalPaperReportArgs),
     /// Calibrate research and paper thresholds from recorded global-paper polls offline.
     GlobalCalibrate(global::GlobalCalibrateArgs),
@@ -228,6 +230,7 @@ fn main() -> Result<()> {
         Cmd::GlobalPreflight(args) => global::global_preflight(args),
         Cmd::GlobalDoctor(args) => global::global_doctor(args),
         Cmd::GlobalPaper(args) => global::global_paper(args),
+        Cmd::GlobalPaperPack(args) => global::global_paper_pack(args),
         Cmd::GlobalPaperReport(args) => global::global_paper_report(args),
         Cmd::GlobalCalibrate(args) => global::global_calibrate(args),
         Cmd::GlobalDeskBrief(args) => global::global_desk_brief(args),

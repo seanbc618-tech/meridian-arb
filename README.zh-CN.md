@@ -141,7 +141,8 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-desk-brief` | 离线 | 离线汇总评分卡、OOS、压力测试、相关性、实时预检与调仓计划为六维交易台简报 |
 | `global-alerts` | 离线 | 面向自动化监控与 CI 的阈值告警评估器（`ok`/`warn`/`critical`，支持 `--fail-on-critical` 非零退出码） |
 | `global-notify` | 离线 / Webhook | 读取告警、周期或纸面交易报告，使用 `--dry-run` 预览通用 JSON、Slack 或 Telegram 消息，指定 Webhook 后按严重级别投递 |
-| `global-paper` / `global-paper-report` | 实时 / 离线 | 7×24 全球多所只读纸面交易守护进程（PID 锁、原子断点续跑、双向 L2 VWAP、8% 粘性硬熔断、逐字节 `--replay-snapshots` 回放）与离线诊断简报。`--hot-reload-targets` 每次轮询重新读取目标，校验失败时沿用上次有效目标 |
+| `global-paper` / `global-paper-report` | 实时 / 离线 | 7×24 全球多所只读纸面交易守护进程（PID 锁、原子断点续跑、双向 L2 VWAP、8% 粘性硬熔断、逐字节 `--replay-snapshots` 回放）与离线诊断简报。`--hot-reload-targets` 每次轮询重新读取目标，校验失败时沿用上次有效目标。通过 `--notify-webhook-url` 启用[后台通知](docs/CLI_REFERENCE.md#live-paper-webhooks)，按严重级别推送熔断、强制平仓和运行结束消息。 |
+| [`global-paper-pack`](docs/CLI_REFERENCE.md#pack-paper-sessions) | 离线 | 按时间顺序重复传入 `--input` 指定运行目录或快照文件。可按资产和时间筛选，合并后重新编号，供连续回放和离线校准使用。 |
 | [`global-calibrate`](docs/CLI_REFERENCE.md#offline-paper-calibration) | 离线 | 重复传入 `--input` 读取纸面运行目录或快照文件，按路线和交易所统计 L2 成本、基差波幅和负资金费连续轮数，给出回测滑点、持仓回撤、退出确认轮数和入场价差建议。 |
 | `global-dashboard` | 离线 | 零外部依赖、零 CDN 暗黑交互式单文件 HTML 交易台仪表盘（`global_dashboard.html`），融合 `global-cycle`、`global-paper` 与 `global-friction` 并内嵌 5 张纯 SVG 图表。重复传入 `--compare-paper-dir` 和 `--compare-cycle-dir` 对比多次运行的收益 |
 | `global-cycle` | 实时 / 离线 | 一键执行全套 11 阶段机构交易台闭环（22 份文件，内置 `global-margin` 与 `global_dashboard.html`），支持 `--offline-preflight` 逐字节重放 |

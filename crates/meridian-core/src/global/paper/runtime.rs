@@ -1,5 +1,6 @@
 //! Public-data polling, durable recording, and offline replay.
 use super::{
+    hook::{Dispatcher, PaperNotifyHook},
     ledger::{label, pair},
     observations_from_preflight,
     storage::{recover, regular_files, Lock},
@@ -33,6 +34,7 @@ pub struct PaperRunOptions {
     pub max_polls: Option<u64>,
     pub stop_on_hard_circuit: bool,
     pub hot_reload_targets: bool,
+    pub notify: Option<PaperNotifyHook>,
     pub config_overrides: PaperConfigOverrides,
 }
 
@@ -44,6 +46,7 @@ impl Default for PaperRunOptions {
             max_polls: None,
             stop_on_hard_circuit: false,
             hot_reload_targets: false,
+            notify: None,
             config_overrides: PaperConfigOverrides::default(),
         }
     }
@@ -162,36 +165,40 @@ pub(super) fn json_line(value: &impl Serialize, bytes: &mut Vec<u8>) -> Result<(
     Ok(())
 }
 
-fn record(dir: &Path, engine: &mut GlobalPaperEngine, snapshot: &Snapshot) -> Result<()> {
+fn record(
+    dir: &Path,
+    engine: &mut GlobalPaperEngine,
+    snapshot: &Snapshot,
+) -> Result<Vec<GlobalPaperEvent>> {
     let mut row = Vec::new();
     json_line(snapshot, &mut row)?;
     // Apply the exact representation future readers will decode.
     let events = apply(engine, &serde_json::from_slice(&row)?)?;
     append(dir, "snapshots.jsonl", &row)?;
     let mut data = Vec::new();
-    for event in events {
-        json_line(&event, &mut data)?;
+    for event in &events {
+        json_line(event, &mut data)?;
     }
     append(dir, "events.jsonl", &data)?;
-    persist(&dir.join("state.json"), engine.state())
+    persist(&dir.join("state.json"), engine.state())?;
+    Ok(events)
 }
 
-fn finish(dir: &Path, s: &GlobalPaperState, reason: &str) -> Result<()> {
-    persist(
-        &dir.join("stop_summary.json"),
-        &StopSummary {
-            stop_reason: reason.into(),
-            polls_completed: s.poll_count,
-            final_equity_usd: s.equity_usd,
-            realized_spread_pnl_usd: s.realized_spread_pnl_usd,
-            realized_funding_usd: s.realized_funding_usd,
-            total_fees_usd: s.total_fees_usd,
-            unrealized_spread_pnl_usd: s.unrealized_spread_pnl_usd,
-            max_drawdown_pct: s.max_drawdown_pct,
-            hard_circuit: s.hard_circuit,
-            orders_submitted: false,
-        },
-    )
+fn finish(dir: &Path, s: &GlobalPaperState, reason: &str) -> Result<StopSummary> {
+    let summary = StopSummary {
+        stop_reason: reason.into(),
+        polls_completed: s.poll_count,
+        final_equity_usd: s.equity_usd,
+        realized_spread_pnl_usd: s.realized_spread_pnl_usd,
+        realized_funding_usd: s.realized_funding_usd,
+        total_fees_usd: s.total_fees_usd,
+        unrealized_spread_pnl_usd: s.unrealized_spread_pnl_usd,
+        max_drawdown_pct: s.max_drawdown_pct,
+        hard_circuit: s.hard_circuit,
+        orders_submitted: false,
+    };
+    persist(&dir.join("stop_summary.json"), &summary)?;
+    Ok(summary)
 }
 
 fn initialize(dir: &Path, cfg: &GlobalPaperConfig, engine: &GlobalPaperEngine) -> Result<()> {
@@ -275,6 +282,7 @@ pub fn run_live(
         reports_dir.is_some() != resume.is_some(),
         "choose reports-dir or resume-dir"
     );
+    let notify = Dispatcher::start(options.notify.as_ref())?;
     let mut targets = load_targets(targets_file)?;
     let dir = resolve_output_dir(
         &config.repo_root,
@@ -363,7 +371,7 @@ pub fn run_live(
             .poll_count
             .checked_add(1)
             .context("paper poll counter overflow")?;
-        record(
+        let events = record(
             &dir,
             &mut engine,
             &Snapshot {
@@ -376,6 +384,9 @@ pub fn run_live(
                 preflight_errors,
             },
         )?;
+        if let Some(hook) = &notify {
+            hook.events(&events);
+        }
         if options.max_polls == Some(engine.state().poll_count - initial_polls)
             || (options.stop_on_hard_circuit && engine.state().hard_circuit)
         {
@@ -388,7 +399,10 @@ pub fn run_live(
             std::thread::sleep(Duration::from_millis(100));
         }
     };
-    finish(&dir, engine.state(), reason)?;
+    let summary = finish(&dir, engine.state(), reason)?;
+    if let Some(hook) = notify {
+        hook.finish(&summary);
+    }
     Ok(dir)
 }
 

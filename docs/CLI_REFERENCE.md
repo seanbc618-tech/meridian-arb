@@ -582,6 +582,65 @@ array clears all targets. Unreadable files, partial JSON, duplicate routes,
 blacklisted assets and spot shorts leave the previous targets active and add
 `hot_reload_targets_failed:` plus the cause to the poll's `preflight_errors`.
 
+#### Live paper webhooks
+
+```sh
+meridian global-paper --targets-file targets.json --reports-dir /tmp/global-paper \
+  --notify-webhook-url "$WEBHOOK_URL" --notify-format telegram \
+  --notify-telegram-chat-id "$CHAT_ID" --notify-min-severity ok
+```
+
+Use `--notify-webhook-url <URL>` to opt in on a new or resumed live run.
+All four notification flags conflict with `--replay-snapshots`. Choose
+`--notify-format generic` (default), `slack` or `telegram`. Telegram requires
+a nonblank `--notify-telegram-chat-id`. The runtime checks the HTTP(S) URL
+and rejects private exchange paths before starting. Process arguments can
+expose credentials. Keep webhook URLs out of shared shell history.
+
+`--notify-min-severity` defaults to `warn` and includes higher levels.
+
+| Severity | When a notification is sent |
+|---|---|
+| `critical` | Hard circuit trip, `hard_drawdown` close or run ending with the hard circuit latched |
+| `warn` | Soft circuit trip or forced close for `funding_flip`, `position_drawdown` or `comparability_hazard` |
+| `ok` | Normal stop after duration, poll limit or termination signal |
+
+A circuit trip, each forced close and the final summary are separate events.
+Routine polls, funding accruals and blocked actions stay silent. A background
+worker makes one attempt per alert with a five-second timeout. A full queue
+or failed delivery produces a redacted warning and polling continues.
+All messages carry `orders_submitted: false`.
+
+### Pack paper sessions
+
+```sh
+meridian global-paper-pack --input /tmp/run_a --input /tmp/run_b/snapshots.jsonl \
+  --assets BTC,ETH --start-ms 0 --output /tmp/ab/snapshots.jsonl
+meridian global-paper --replay-snapshots /tmp/ab/snapshots.jsonl --reports-dir /tmp/ab/replay
+meridian global-calibrate --input /tmp/ab/snapshots.jsonl --json
+```
+
+Repeat `--input <PATH>` in chronological order. A directory supplies its
+`snapshots.jsonl`. Timestamps may tie but must never decrease, including
+across files. Every row must have schema version 1 and `orders_submitted: false`.
+Blacklisted assets in either collection or the filter fail the entire command,
+even outside the selected interval.
+
+Both `--start-ms` and `--end-ms` are optional inclusive signed millisecond
+bounds. The optional `--assets <CSV>` matches canonical names case-insensitively
+in targets and observations. A poll with neither a matching target nor a
+matching observation is dropped when this filter is active. Surviving polls
+are numbered from 1. The required `--output <PATH>` must be new and outside
+`backtest/data`, `paper/reports` and `research`. Invalid inputs or an empty
+result leave no output directory. Standard output is a JSON summary with
+input and poll counts, assets, time span, bytes written, destination and
+`orders_submitted: false`.
+
+The packed journal represents one continuous session. Replay carries state
+across source files and uses defaults unless the output directory contains
+a `config.json` or you pass overrides. To reset calibration streaks between
+sessions, pass the original inputs separately to `global-calibrate`.
+
 ### Offline paper calibration
 
 ```sh

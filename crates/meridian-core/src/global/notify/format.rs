@@ -129,29 +129,61 @@ pub fn parse_event(doc: &Value) -> Result<NotifyEvent> {
     })
 }
 
-pub fn build_payload(event: &NotifyEvent, format: &str, chat_id: Option<&str>) -> Result<Value> {
-    if format == "generic" {
-        return Ok(serde_json::to_value(event)?);
-    }
-    let mut text = format!(
-        "[{:?}] {}\n{}\norders_submitted: false",
-        event.severity, event.title, event.summary
-    );
-    for (name, value) in &event.fields {
-        text.push_str(&format!("\n{name}: {value}"));
-    }
-    match format {
-        "slack" => Ok(json!({
-            "text": text,
-            "blocks": [{"type": "section", "text": {"type": "plain_text", "text": text}}]
-        })),
-        "telegram" => {
-            let id = chat_id
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .context("--telegram-chat-id is required for telegram")?;
-            Ok(json!({"chat_id": id, "text": text, "disable_web_page_preview": true}))
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyFormat {
+    #[default]
+    Generic,
+    Slack,
+    Telegram,
+}
+
+impl std::str::FromStr for NotifyFormat {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "generic" => Ok(Self::Generic),
+            "slack" => Ok(Self::Slack),
+            "telegram" => Ok(Self::Telegram),
+            _ => bail!("expected format generic, slack or telegram"),
         }
-        _ => bail!("expected format generic, slack or telegram"),
     }
+}
+
+impl NotifyFormat {
+    pub fn validate(self, chat_id: Option<&str>) -> Result<()> {
+        ensure!(
+            self != Self::Telegram || chat_id.is_some_and(|id| !id.trim().is_empty()),
+            "--telegram-chat-id is required for telegram"
+        );
+        Ok(())
+    }
+
+    pub fn payload(self, event: &NotifyEvent, chat_id: Option<&str>) -> Result<Value> {
+        self.validate(chat_id)?;
+        if self == Self::Generic {
+            return Ok(serde_json::to_value(event)?);
+        }
+        let mut text = format!(
+            "[{:?}] {}\n{}\norders_submitted: false",
+            event.severity, event.title, event.summary
+        );
+        for (name, value) in &event.fields {
+            text.push_str(&format!("\n{name}: {value}"));
+        }
+        if self == Self::Slack {
+            Ok(json!({
+                "text": text,
+                "blocks": [{"type": "section", "text": {"type": "plain_text", "text": text}}]
+            }))
+        } else {
+            Ok(
+                json!({"chat_id": chat_id.map(str::trim), "text": text, "disable_web_page_preview": true}),
+            )
+        }
+    }
+}
+
+pub fn build_payload(event: &NotifyEvent, format: &str, chat_id: Option<&str>) -> Result<Value> {
+    format.parse::<NotifyFormat>()?.payload(event, chat_id)
 }

@@ -3565,3 +3565,188 @@ fn global_calibrate_offline_and_prevalidation() {
     refusal(&run(command().arg("--reports-dir").arg(&invalid)), "line 2");
     assert!(!invalid.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn global_paper_pack_merges_replays_and_refuses_invalid() -> anyhow::Result<()> {
+    use serde_json::json;
+    let tmp = Temp::new();
+    let row = |ts, poll, assets: &[&str]| {
+        let targets: Vec<_> = assets
+            .iter()
+            .map(|asset| {
+                json!({
+                    "canonical_asset": asset, "long_venue":"binance_spot",
+                    "short_venue":"hl_perp", "target_notional_usd":1000
+                })
+            })
+            .collect();
+        let observations: Vec<_> = assets.iter().map(|asset| json!({
+            "canonical_asset": asset, "long_venue":"binance_spot", "short_venue":"hl_perp",
+            "ready":true,"l2_verified":true,"long_entry_vwap":100,"short_entry_vwap":100,
+            "long_exit_vwap":100,"short_exit_vwap":100,"live_exec_spread_bps":0,
+            "live_funding_apr_pct":10,"long_fee_bps":1,"short_fee_bps":1,"warnings":[],"issues":[]
+        })).collect();
+        json!({"schema_version":1, "orders_submitted":false,"poll_index":poll,
+            "ts_ms":ts,"targets":targets,"observations":observations,"preflight_errors":[]})
+    };
+    let both = &["BTC", "ETH"];
+    tmp.write(
+        "snapshots.jsonl",
+        &format!(
+            "{}\n{}\n{}\n",
+            row(-2, 1, both),
+            row(-1, 2, both),
+            row(0, 3, &["ETH"])
+        ),
+    );
+    let second = tmp.write(
+        "second.jsonl",
+        &format!("{}\n{}\n", row(10, 1, both), row(11, 2, both)),
+    );
+    let output = tmp.0.join("packed/snapshots.jsonl");
+    let pack = |a: &Path, b: &Path, out: &Path| {
+        let mut cmd = cli();
+        cmd.args(["global-paper-pack", "--input"])
+            .arg(a)
+            .arg("--input")
+            .arg(b)
+            .arg("--output")
+            .arg(out);
+        cmd
+    };
+    let result = run(pack(&tmp.0, &second, &output).args([
+        "--assets",
+        "btc,SOL",
+        "--start-ms",
+        "-1",
+        "--end-ms",
+        "10",
+    ]));
+    success(&result);
+    let summary: Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(
+        summary,
+        json!({
+            "orders_submitted":false, "inputs_read":2, "snapshots_read":5, "snapshots_written":2,
+            "snapshots_filtered_out":3,"assets_present":["BTC"],"first_ts_ms":-1,"last_ts_ms":10,
+            "bytes_written":output.metadata()?.len(),"output_path":output
+        })
+    );
+    let packed = fs::read_to_string(&output)?;
+    let rows = packed
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(rows.len(), 2);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["poll_index"], i + 1);
+        for key in ["targets", "observations"] {
+            assert_eq!(row[key].as_array().map(Vec::len), Some(1));
+            assert_eq!(row[key][0]["canonical_asset"], "BTC");
+        }
+    }
+    let replay = run(cli()
+        .args(["global-paper", "--replay-snapshots"])
+        .arg(&output)
+        .arg("--reports-dir")
+        .arg(tmp.0.join("replay")));
+    success(&replay);
+    let run_dir = PathBuf::from(String::from_utf8(replay.stdout)?.trim());
+    assert_eq!(fs::read_to_string(run_dir.join("snapshots.jsonl"))?, packed);
+    let state: Value = serde_json::from_slice(&fs::read(run_dir.join("state.json"))?)?;
+    assert_eq!(state["poll_count"], 2);
+    assert_eq!(state["orders_submitted"], false);
+    let calibration = run(cli()
+        .args(["global-calibrate", "--input"])
+        .arg(&output)
+        .arg("--json"));
+    success(&calibration);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calibration.stdout)?["polls_read"],
+        2
+    );
+
+    refusal(
+        &run(&mut pack(&tmp.0, &second, &output)),
+        "output already exists",
+    );
+    assert_eq!(fs::read_to_string(&output)?, packed);
+    for protected in ["paper/reports", "backtest/data", "research"] {
+        refusal(
+            &run(&mut pack(
+                &tmp.0,
+                &second,
+                &Path::new(protected).join("bad-pack/snapshots.jsonl"),
+            )),
+            "historical artifacts",
+        );
+    }
+    let bad = tmp.0.join("absent/out.jsonl");
+    refusal(&run(&mut pack(&second, &tmp.0, &bad)), "backwards");
+    for (args, why) in [
+        (["--assets", "SKHYNIX"], "blacklisted"),
+        (["--assets", "SOL"], "0 snapshots"),
+        (["--end-ms", "-5"], "0 snapshots"),
+    ] {
+        refusal(&run(pack(&tmp.0, &second, &bad).args(args)), why);
+    }
+    assert!(!tmp.0.join("absent").exists());
+    Ok(())
+}
+
+#[test]
+fn global_paper_notify_prevalidates_and_excludes_replay() {
+    let temp = Temp::new();
+    let targets = temp.write("targets.json", "[]");
+    let dest = temp.0.join("absent");
+    for (args, reason) in [
+        (
+            vec!["--notify-webhook-url", "ftp://example.org/secret"],
+            "http://",
+        ),
+        (
+            vec!["--notify-webhook-url", "https://example.org/private/secret"],
+            "blocked",
+        ),
+        (
+            vec![
+                "--notify-webhook-url",
+                "https://example.org/secret",
+                "--notify-format",
+                "telegram",
+            ],
+            "--notify-telegram-chat-id",
+        ),
+    ] {
+        let out = run(cli()
+            .args(["global-paper", "--targets-file"])
+            .arg(&targets)
+            .arg("--reports-dir")
+            .arg(&dest)
+            .args(["--max-polls", "1"])
+            .args(args));
+        refusal(&out, reason);
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("secret"));
+    }
+    for (arg, value) in [
+        ("--notify-webhook-url", "https://example.org/secret"),
+        ("--notify-format", "generic"),
+        ("--notify-min-severity", "warn"),
+        ("--notify-telegram-chat-id", "-100"),
+    ] {
+        refusal(
+            &run(cli()
+                .args([
+                    "global-paper",
+                    "--replay-snapshots",
+                    "input",
+                    "--reports-dir",
+                ])
+                .arg(&dest)
+                .args([arg, value])),
+            "cannot be used with",
+        );
+    }
+    assert!(!dest.exists());
+}

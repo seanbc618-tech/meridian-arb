@@ -26,7 +26,7 @@ pub struct PackSummary {
     pub bytes_written: u64,
 }
 
-fn ensure_absent(path: &Path) -> Result<()> {
+pub(crate) fn ensure_absent(path: &Path) -> Result<()> {
     match path.symlink_metadata() {
         Ok(_) => bail!("output already exists: {}", path.display()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -34,14 +34,21 @@ fn ensure_absent(path: &Path) -> Result<()> {
     }
 }
 
-struct TempFile(PathBuf);
+pub(crate) struct TempFile(PathBuf);
+
+impl TempFile {
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
 impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
 
-fn create_temp(parent: &Path) -> Result<(TempFile, File)> {
+pub(crate) fn create_temp(parent: &Path) -> Result<(TempFile, File)> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {
         let path = parent.join(format!(
