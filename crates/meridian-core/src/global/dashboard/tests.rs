@@ -10,6 +10,8 @@ use std::path::Path;
 
 fn sample_bundle() -> DashboardBundle {
     DashboardBundle {
+        paper_summary: None,
+        cycle_capital_usd: None,
         comparisons: vec![],
         refresh_secs: None,
         title: "Meridian <script>alert(1)</script> Desk".into(),
@@ -101,6 +103,7 @@ fn sample_bundle() -> DashboardBundle {
             opens: 1,
             closes: 1,
             blocked: 0,
+            unrealized_spread_usd: 0.,
             realized_spread_usd: 1.25,
             funding_usd: 0.45,
             fees_usd: 0.30,
@@ -225,6 +228,18 @@ fn live_events_use_poll_closes_and_checkpoint_even_after_resume() -> anyhow::Res
     );
     assert_eq!(points(&b.equity_curve), points(&b.paper_equity_curve));
     assert_eq!(b.kpis[0].value, "$900.00");
+    let mobile = super::loader::load_with_options(
+        None,
+        Some(&dir),
+        None,
+        &super::DashboardOptions {
+            investor_cn: true,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(mobile.paper_equity_curve[0].label, "08:00");
+    let card = super::render_investor_cn_html(&mobile)?;
+    assert!(card.contains("运行中") && card.contains("仅已实现"));
     let pair = &b.paper_pairs[0];
     assert_eq!((pair.opens, pair.blocked, pair.closes), (1, 1, 0));
     assert_eq!(pair.net_realized_pnl_usd, -4.);
@@ -327,4 +342,110 @@ fn paper_pair_pnl_is_diverging_escaped_offline_and_deterministic() {
     ] {
         assert!(svg.contains(expected), "{expected}");
     }
+}
+
+#[test]
+fn investor_cn_renders_chinese_mobile_card_deterministically_for_paper_and_cycle(
+) -> anyhow::Result<()> {
+    use super::{
+        investor_cn::estimate_investor_cn_height, model::PaperSummary, render_investor_cn_html,
+    };
+    let mut b = sample_bundle();
+    b.mode = "paper".into();
+    b.paper_summary = Some(PaperSummary {
+        initial_equity_usd: Some(100_000.),
+        final_equity_usd: Some(100_500.),
+        return_pct: Some(0.5),
+        polls_completed: Some(20),
+        poll_errors: Some(1),
+        hard_circuit: Some(true),
+        start_ts_ms: Some(0),
+        end_ts_ms: Some(60_000),
+        ..Default::default()
+    });
+    b.paper_pairs[0].pair = "<BTC>&".into();
+    b.paper_pairs[0].unrealized_spread_usd = 5.;
+    b.allocations[0].canonical_asset = "<BTC>&".into();
+    let height = estimate_investor_cn_height(&b);
+    assert!(!render_investor_cn_html(&b)?.contains("多轮运行对比"));
+    b.comparisons.push(super::comparison::paper(
+        Path::new("run<&>"),
+        &serde_json::json!({"return_pct":0.3,"stop":{"hard_circuit":false}}),
+    )?);
+    assert_eq!(estimate_investor_cn_height(&b), height + 68 + 54);
+    for (mode, title, routes) in [
+        ("paper", "实盘模拟运行战报", "盈亏归因拆解"),
+        ("combined", "综合实盘运行战报", "盈亏归因拆解"),
+        ("cycle", "策略周期运行战报", "核心配置通道"),
+    ] {
+        b.mode = mode.into();
+        if mode == "cycle" {
+            b.paper_summary = None;
+        }
+        let html = render_investor_cn_html(&b)?;
+        assert_eq!(html, render_investor_cn_html(&b)?);
+        for text in [
+            title,
+            routes,
+            "width: 480px",
+            "<svg",
+            "<polyline",
+            "低点 $99,800.00",
+            "多轮运行对比",
+            "run best",
+            "run&lt;&amp;&gt;",
+            "&lt;BTC&gt;&amp;",
+        ] {
+            assert!(html.contains(text), "{text}");
+        }
+        for text in ["<script", "http://", "https://", "<BTC>"] {
+            assert!(!html.contains(text));
+        }
+        if mode != "cycle" {
+            for text in [
+                "+$6.40",
+                "触发风控熔断",
+                "95.0%",
+                "1970.01.01 08:00 — 01.01 08:01 (BJT)",
+            ] {
+                assert!(html.contains(text), "{text}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn export_png_prevalidates_reports_dir_and_missing_chrome_cleanly() -> anyhow::Result<()> {
+    use super::{run_dashboard_with_options, DashboardOptions};
+    use std::{env, fs, process::Command};
+    // Isolate the override from concurrently running tests.
+    if env::var_os("MERIDIAN_TEST_MISSING_CHROME").is_none() {
+        let status = Command::new(env::current_exe()?)
+            .arg("export_png_prevalidates_reports_dir_and_missing_chrome_cleanly")
+            .env("MERIDIAN_TEST_MISSING_CHROME", "1")
+            .env("MERIDIAN_CHROME_BIN", "/nonexistent/chrome")
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    let root = crate::download::report_directory(&env::temp_dir())?;
+    let options = DashboardOptions {
+        export_png: true,
+        ..Default::default()
+    };
+    let run = |dest: Option<&Path>| {
+        run_dashboard_with_options(&root, Some(&root), None, None, dest, &options)
+    };
+    assert!(run(None).unwrap_err().to_string().contains("--reports-dir"));
+    assert_eq!(fs::read_dir(&root)?.count(), 0);
+    fs::write(root.join("global_cycle.json"), r#"{"alerts_status":"ok"}"#)?;
+    let dest = root.join("reports");
+    let err = run(Some(&dest)).unwrap_err().to_string();
+    assert!(err.contains("MERIDIAN_CHROME_BIN") && err.contains("/nonexistent/chrome"));
+    let dir = fs::read_dir(dest)?.next().unwrap()?.path();
+    assert!(dir.join("global_dashboard.html").is_file());
+    assert!(!dir.join("global_dashboard.png").exists());
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

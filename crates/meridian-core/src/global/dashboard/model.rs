@@ -92,11 +92,42 @@ pub struct PaperPairRow {
     pub opens: u64,
     pub closes: u64,
     pub blocked: u64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub unrealized_spread_usd: f64,
     pub realized_spread_usd: f64,
     pub funding_usd: f64,
     pub fees_usd: f64,
     pub net_realized_pnl_usd: f64,
     pub ending_open_notional_usd: f64,
+}
+
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.
+}
+
+/// Missing checkpoint or report fields are unknown, not measured zeroes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaperSummary {
+    pub initial_equity_usd: Option<f64>,
+    pub final_equity_usd: Option<f64>,
+    pub return_pct: Option<f64>,
+    pub max_drawdown_pct: Option<f64>,
+    pub hard_drawdown_pct: Option<f64>,
+    pub gross_alpha_usd: Option<f64>,
+    pub realized_spread_usd: Option<f64>,
+    pub unrealized_spread_usd: Option<f64>,
+    pub realized_funding_usd: Option<f64>,
+    pub total_fees_usd: Option<f64>,
+    pub polls_completed: Option<u64>,
+    pub poll_errors: Option<u64>,
+    pub hard_circuit: Option<bool>,
+    pub soft_circuit_triggers: Option<u64>,
+    pub deployed_notional_usd: Option<f64>,
+    pub stop_reason: Option<String>,
+    pub start_ts_ms: Option<i64>,
+    pub end_ts_ms: Option<i64>,
+    pub missing_position_marks: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -130,4 +161,8 @@ pub struct DashboardBundle {
     pub stress_shocks: Vec<ShockBar>,
     pub friction_rows: Vec<FrictionCapacityRow>,
     pub paper_pairs: Vec<PaperPairRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_summary: Option<PaperSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_capital_usd: Option<f64>,
 }

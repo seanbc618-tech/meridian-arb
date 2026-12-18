@@ -15,7 +15,7 @@ pub(super) fn read_optional_json(path: &Path) -> Result<Option<Value>> {
     Ok(Some(val))
 }
 
-fn f64_at(v: &Value, key: &str) -> Option<f64> {
+pub(super) fn f64_at(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64).filter(|x| x.is_finite())
 }
 
@@ -23,8 +23,9 @@ fn str_at(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
 }
 
-pub(super) fn downsample_curve(raw: Vec<CurvePoint>, max_points: usize) -> Vec<CurvePoint> {
-    if raw.len() <= max_points || max_points < 2 {
+fn dashboard_curve(raw: Vec<CurvePoint>, investor: bool) -> Vec<CurvePoint> {
+    let max_points = 180;
+    if investor || raw.len() <= max_points {
         return raw;
     }
     let step = (raw.len() - 1) as f64 / (max_points - 1) as f64;
@@ -46,8 +47,19 @@ fn cycle_report(dir: &Path) -> Result<Value> {
         .with_context(|| format!("missing global_cycle.json in {}", dir.display()))
 }
 
-fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Result<()> {
+fn ingest_cycle_dir(
+    dir: &Path,
+    b: &mut DashboardBundle,
+    compare: bool,
+    investor: bool,
+) -> Result<()> {
     let cycle = cycle_report(dir)?;
+    if investor {
+        ensure!(
+            cycle["orders_submitted"] != true,
+            "invalid cycle orders_submitted"
+        );
+    }
     let status = str_at(&cycle, "alerts_status");
     let status_tone = comparison::cycle_tone(&status);
     b.kpis.push(KpiCard {
@@ -134,9 +146,16 @@ fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Resul
     }
 
     if let Some(port) = read_optional_json(&dir.join("global_basis_portfolio.json"))? {
-        let capital = f64_at(&port, "capital_usd").unwrap_or(100_000.);
+        let capital = f64_at(&port, "capital_usd");
+        if investor {
+            b.cycle_capital_usd = capital;
+        }
+        let capital = capital.unwrap_or(100_000.);
         if let Some(allocs) = port.get("allocations").and_then(Value::as_array) {
             for a in allocs {
+                if investor && f64_at(a, "notional_usd").is_none() {
+                    continue;
+                }
                 b.allocations.push(AllocationRow {
                     canonical_asset: str_at(a, "canonical_asset"),
                     long_venue: str_at(a, "long_venue"),
@@ -156,7 +175,11 @@ fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Resul
             let mut peak = capital;
             let mut raw = Vec::with_capacity(curve.len());
             for (i, pt) in curve.iter().enumerate() {
-                let eq = capital + f64_at(pt, "cumulative_net_usd").unwrap_or(0.);
+                let net = f64_at(pt, "cumulative_net_usd");
+                if investor && (b.cycle_capital_usd.is_none() || net.is_none()) {
+                    continue;
+                }
+                let eq = capital + net.unwrap_or(0.);
                 peak = peak.max(eq);
                 let dd_pct = if peak > 0. {
                     ((peak - eq) / peak * 100.).max(0.)
@@ -170,7 +193,7 @@ fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Resul
                 });
             }
             if !raw.is_empty() {
-                b.equity_curve = downsample_curve(raw, 180);
+                b.equity_curve = dashboard_curve(raw, investor);
             }
         }
     }
@@ -317,9 +340,15 @@ fn ingest_friction_value(val: &Value, b: &mut DashboardBundle) {
     }
 }
 
-fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Result<()> {
-    let (rep_val, curve) = paper_curve::load(dir, true)?;
-    b.paper_equity_curve = curve;
+fn ingest_paper_dir(
+    dir: &Path,
+    b: &mut DashboardBundle,
+    compare: bool,
+    investor: bool,
+) -> Result<()> {
+    let input = paper_curve::load(dir, true, investor)?;
+    let rep_val = input.report;
+    b.paper_equity_curve = dashboard_curve(input.curve, investor);
     if b.equity_curve.is_empty() {
         b.equity_curve.clone_from(&b.paper_equity_curve);
     }
@@ -351,21 +380,7 @@ fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Resul
         },
         tone: if hard { Tone::Critical } else { Tone::Ok },
     });
-    if let Some(pairs) = rep_val.get("pairs").and_then(Value::as_object) {
-        for (pair, attr) in pairs {
-            b.paper_pairs.push(PaperPairRow {
-                pair: pair.clone(),
-                opens: attr.get("opens").and_then(Value::as_u64).unwrap_or(0),
-                closes: attr.get("closes").and_then(Value::as_u64).unwrap_or(0),
-                blocked: attr.get("blocked").and_then(Value::as_u64).unwrap_or(0),
-                realized_spread_usd: f64_at(attr, "realized_spread_usd").unwrap_or(0.),
-                funding_usd: f64_at(attr, "funding_usd").unwrap_or(0.),
-                fees_usd: f64_at(attr, "fees_usd").unwrap_or(0.),
-                net_realized_pnl_usd: f64_at(attr, "net_realized_pnl_usd").unwrap_or(0.),
-                ending_open_notional_usd: f64_at(attr, "ending_open_notional_usd").unwrap_or(0.),
-            });
-        }
-    }
+    paper_curve::load_pairs(dir, &rep_val, input.state, b, investor)?;
     Ok(())
 }
 
@@ -407,15 +422,16 @@ pub(super) fn load_with_options(
     };
     let compare = !options.compare_paper_dir.is_empty() || !options.compare_cycle_dir.is_empty();
     if let Some(dir) = cycle_dir {
-        ingest_cycle_dir(dir, &mut bundle, compare)?;
+        ingest_cycle_dir(dir, &mut bundle, compare, options.investor_cn)?;
     }
     if let Some(dir) = paper_dir {
-        ingest_paper_dir(dir, &mut bundle, compare)?;
+        ingest_paper_dir(dir, &mut bundle, compare, options.investor_cn)?;
     }
     for dir in &options.compare_paper_dir {
+        let input = paper_curve::load(dir, false, options.investor_cn)?;
         bundle
             .comparisons
-            .push(comparison::paper(dir, &paper_curve::load(dir, false)?.0)?);
+            .push(comparison::paper(dir, &input.report)?);
     }
     for dir in &options.compare_cycle_dir {
         let wf = read_optional_json(&dir.join("global_walk_forward.json"))?;

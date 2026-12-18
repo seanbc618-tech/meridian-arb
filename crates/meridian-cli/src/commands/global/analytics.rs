@@ -206,46 +206,6 @@ pub(crate) fn global_rotate(args: GlobalRotateArgs) -> Result<i32> {
 }
 
 #[derive(clap::Args)]
-pub(crate) struct GlobalScorecardArgs {
-    #[arg(long, required = true)]
-    archive_file: Vec<PathBuf>,
-    #[arg(long, default_value_t = 7)]
-    window_days: u32,
-    #[arg(long, default_value_t = 4.0)]
-    extra_slip_bps: f64,
-    #[arg(long, default_value_t = 2.0, allow_negative_numbers = true)]
-    min_apr_pct: f64,
-    #[arg(long, default_value_t = 50.0)]
-    max_dd_bps: f64,
-    #[arg(long, default_value_t = 60.0)]
-    min_persistence_pct: f64,
-    #[arg(long)]
-    reports_dir: Option<PathBuf>,
-    #[arg(long)]
-    export_csv: bool,
-}
-
-pub(crate) fn global_scorecard(args: GlobalScorecardArgs) -> Result<i32> {
-    use meridian_core::global::scorecard::{run_scorecard, ScorecardConfig};
-    let config = ScorecardConfig {
-        window_days: args.window_days,
-        extra_slip_bps: args.extra_slip_bps,
-        min_apr_pct: args.min_apr_pct,
-        max_dd_bps: args.max_dd_bps,
-        min_persistence_pct: args.min_persistence_pct,
-        export_csv: args.export_csv,
-    };
-    let report = run_scorecard(
-        &load_config(None)?,
-        &args.archive_file,
-        &config,
-        args.reports_dir.as_deref(),
-    )?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(0)
-}
-
-#[derive(clap::Args)]
 pub(crate) struct GlobalCorrelationArgs {
     #[arg(long, required = true)]
     archive_file: Vec<PathBuf>,
@@ -435,6 +395,12 @@ pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
 
 #[derive(clap::Args)]
 pub(crate) struct GlobalDashboardArgs {
+    /// Render a standalone 480px Chinese investor report.
+    #[arg(long)]
+    investor_cn: bool,
+    /// Export a 3x PNG using local Chrome or Chromium (requires --reports-dir).
+    #[arg(long)]
+    export_png: bool,
     #[arg(long, value_parser = clap::value_parser!(u64).range(5..))]
     refresh_secs: Option<u64>,
     #[arg(long)]
@@ -455,7 +421,8 @@ pub(crate) struct GlobalDashboardArgs {
 
 pub(crate) fn global_dashboard(args: GlobalDashboardArgs) -> Result<i32> {
     use meridian_core::global::dashboard::{
-        render_dashboard_html, run_dashboard_with_options, DashboardOptions,
+        render_dashboard_html, render_investor_cn_html, run_dashboard_with_options,
+        DashboardOptions,
     };
     let out = run_dashboard_with_options(
         &load_config(None)?.repo_root,
@@ -464,6 +431,8 @@ pub(crate) fn global_dashboard(args: GlobalDashboardArgs) -> Result<i32> {
         args.friction_file.as_deref(),
         args.reports_dir.as_deref(),
         &DashboardOptions {
+            investor_cn: args.investor_cn,
+            export_png: args.export_png,
             refresh_secs: args.refresh_secs,
             compare_paper_dir: args.compare_paper_dir,
             compare_cycle_dir: args.compare_cycle_dir,
@@ -471,6 +440,8 @@ pub(crate) fn global_dashboard(args: GlobalDashboardArgs) -> Result<i32> {
     )?;
     if args.json || args.reports_dir.is_some() {
         println!("{}", serde_json::to_string_pretty(&out)?);
+    } else if args.investor_cn {
+        println!("{}", render_investor_cn_html(&out.bundle)?);
     } else {
         println!("{}", render_dashboard_html(&out.bundle)?);
     }

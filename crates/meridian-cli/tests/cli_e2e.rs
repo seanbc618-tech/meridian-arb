@@ -3750,3 +3750,42 @@ fn global_paper_notify_prevalidates_and_excludes_replay() {
     }
     assert!(!dest.exists());
 }
+
+#[test]
+fn global_dashboard_investor_cn_and_png_prevalidation() {
+    let temp = Temp::new();
+    temp.write(
+        "global_paper_report.json",
+        r#"{
+        "initial_equity_usd":1000,"return_pct":0.5,"polls_completed":1,
+        "stop":{"final_equity_usd":1005,"hard_circuit":false},
+        "pairs":{"BTC":{"opens":1,"funding_usd":2,"fees_usd":1}}
+    }"#,
+    );
+    temp.write(
+        "state.json",
+        r#"{"positions":{"BTC":{"notional_usd":"400","unrealized_spread_pnl_usd":"4"}}}"#,
+    );
+    let mut cmd = cli();
+    cmd.args(["global-dashboard", "--investor-cn", "--paper-dir"])
+        .arg(&temp.0);
+    let stdout = run(&mut cmd);
+    success(&stdout);
+    let out = run(cmd.arg("--reports-dir").arg(temp.0.join("reports")));
+    success(&out);
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(summary.get("png_path").is_none());
+    assert_eq!(
+        summary["bundle"]["paper_pairs"][0]["unrealized_spread_usd"],
+        4.
+    );
+    let html = fs::read_to_string(summary["html_path"].as_str().unwrap()).unwrap();
+    assert_eq!(html, String::from_utf8(stdout.stdout).unwrap().trim_end());
+    assert!(html.contains("实盘模拟运行战报") && html.contains("+$5.00"));
+    refusal(
+        &run(cli()
+            .args(["global-dashboard", "--export-png", "--paper-dir"])
+            .arg(&temp.0)),
+        "--reports-dir",
+    );
+}
