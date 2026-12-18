@@ -29,6 +29,7 @@ fn sample_bundle() -> DashboardBundle {
             threshold: 0.,
             message: "Healthy <OOS> https://example.invalid".into(),
         }],
+        paper_equity_curve: vec![],
         equity_curve: vec![
             CurvePoint {
                 label: "H0".into(),
@@ -187,4 +188,143 @@ fn comparison_escapes_labels_and_refreshes_offline() -> anyhow::Result<()> {
     assert!(run(&options).is_err());
     fs::remove_dir_all(root)?;
     Ok(())
+}
+
+#[test]
+fn live_events_use_poll_closes_and_checkpoint_even_after_resume() -> anyhow::Result<()> {
+    use std::fs;
+    let dir = crate::download::report_directory(&std::env::temp_dir())?;
+    fs::write(
+        dir.join("state.json"),
+        r#"{
+        "initial_capital_usd":"1000.0","poll_count":3,"last_ts_ms":30,
+        "equity_usd":"900.0","max_drawdown_pct":"25.0","hard_circuit":false,
+        "positions":{"BTC":{"notional_usd":"150.0"}}
+    }"#,
+    )?;
+    fs::write(
+        dir.join("events.jsonl"),
+        r#"{"ts_ms":10,"equity_usd":2000,"pair_key":"BTC","kind":"open","fee_usd":1}
+{"ts_ms":10,"equity_usd":950,"pair_key":"BTC","kind":"blocked"}
+{"ts_ms":20,"equity_usd":1200,"pair_key":"BTC","kind":"funding_accrual","pnl_usd":3}
+{"ts_ms":30,"equity_usd":900,"pair_key":"BTC","kind":"reduce","pnl_usd":-5,"fee_usd":1}
+{"ts_ms":40,"equity_usd":500,"pair_key":"BTC","kind":"close","fee_usd":3}
+"#,
+    )?;
+    let run = || super::load_dashboard_bundle(None, Some(&dir), None);
+    let b = run()?;
+    let points = |curve: &[CurvePoint]| {
+        curve
+            .iter()
+            .map(|p| (p.equity_usd, p.drawdown_pct))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        points(&b.paper_equity_curve),
+        [(950., 5.), (1200., 0.), (900., 25.)]
+    );
+    assert_eq!(points(&b.equity_curve), points(&b.paper_equity_curve));
+    assert_eq!(b.kpis[0].value, "$900.00");
+    let pair = &b.paper_pairs[0];
+    assert_eq!((pair.opens, pair.blocked, pair.closes), (1, 1, 0));
+    assert_eq!(pair.net_realized_pnl_usd, -4.);
+    assert_eq!(pair.ending_open_notional_usd, 150.);
+    let html = render_dashboard_html(&b)?;
+    assert_eq!(
+        html.matches(r#"aria-label="Equity and Drawdown""#).count(),
+        2
+    );
+    assert!(html.contains("Paper Equity &amp; Drawdown Curve"));
+    assert!(html.contains("Per-Pair Net Realized PnL"));
+
+    fs::write(
+        dir.join("stop_summary.json"),
+        r#"{"polls_completed":1,"final_equity_usd":950}"#,
+    )?;
+    assert_eq!(render_dashboard_html(&run()?)?, html);
+    fs::write(
+        dir.join("events.jsonl"),
+        r#"{"ts_ms":10,"equity_usd":950}
+{"ts_ms":20,"equity_usd":1200}
+{"ts_ms":30,"equity_usd":900}
+{"ts_ms":"#,
+    )?;
+    assert_eq!(
+        points(&run()?.paper_equity_curve),
+        points(&b.paper_equity_curve)
+    );
+    fs::write(dir.join("stop_summary.json"), r#"{"polls_completed":3}"#)?;
+    assert!(
+        run().is_err(),
+        "a corrupt completed run must fail validation"
+    );
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn paper_curve_samples_after_drawdown_and_csv_preserves_cycle_overview() -> anyhow::Result<()> {
+    use std::fs;
+    let dir = crate::download::report_directory(&std::env::temp_dir())?;
+    fs::write(
+        dir.join("global_paper_report.json"),
+        r#"{"initial_equity_usd":100}"#,
+    )?;
+    let events: String = (1..=360)
+        .map(|ts| {
+            let eq = if ts == 2 { 200 } else { 100 };
+            format!("{{\"ts_ms\":{ts},\"equity_usd\":{eq}}}\n")
+        })
+        .collect();
+    fs::write(dir.join("events.jsonl"), events)?;
+    let b = super::load_dashboard_bundle(None, Some(&dir), None)?;
+    assert_eq!(b.paper_equity_curve.len(), 180);
+    assert_eq!(b.paper_equity_curve[0].label, "P1");
+    assert_eq!(b.paper_equity_curve[1].label, "P3");
+    assert_eq!(b.paper_equity_curve[1].drawdown_pct, 50.);
+    assert_eq!(b.paper_equity_curve[179].label, "P360");
+
+    fs::write(
+        dir.join("equity.csv"),
+        "poll,ts_ms,equity_usd,drawdown_pct\n1,10,99,1\n",
+    )?;
+    fs::write(dir.join("global_cycle.json"), "{}")?;
+    fs::write(
+        dir.join("global_basis_portfolio.json"),
+        r#"{"capital_usd":500,"hourly_curve":[{"cumulative_net_usd":3}]}"#,
+    )?;
+    let b = super::load_dashboard_bundle(Some(&dir), Some(&dir), None)?;
+    assert_eq!(b.equity_curve[0].equity_usd, 503.);
+    assert_eq!(b.paper_equity_curve.len(), 1);
+    assert_eq!(b.paper_equity_curve[0].equity_usd, 99.);
+    assert_eq!(b.paper_equity_curve[0].drawdown_pct, 1.);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn paper_pair_pnl_is_diverging_escaped_offline_and_deterministic() {
+    let mut pairs = sample_bundle().paper_pairs;
+    pairs.push(PaperPairRow {
+        pair: r#"<ETH>&"' http://a https://b"#.into(),
+        net_realized_pnl_usd: -0.70,
+        ..pairs[0].clone()
+    });
+    let svg = super::charts::svg_paper_pair_pnl(&pairs);
+    assert_eq!(svg, super::charts::svg_paper_pair_pnl(&pairs));
+    assert!(svg.starts_with("<svg"));
+    assert!(svg.contains("&lt;ETH&gt;&amp;&quot;&#39;"));
+    for absent in ["<ETH>", "http://", "https://"] {
+        assert!(!svg.contains(absent));
+    }
+    for expected in [
+        r#"x="530.00""#,
+        r#"x="410.00""#,
+        "#10b981",
+        "#dc143c",
+        "+1.4000 USD",
+        "-0.7000 USD",
+    ] {
+        assert!(svg.contains(expected), "{expected}");
+    }
 }

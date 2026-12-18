@@ -1,6 +1,8 @@
 //! Pure zero-IO SVG chart builders & strict HTML escaping.
 
-use super::model::{AllocationRow, ComparisonRow, CorrMatrix, CurvePoint, FoldBar, ShockBar};
+use super::model::{
+    AllocationRow, ComparisonRow, CorrMatrix, CurvePoint, FoldBar, PaperPairRow, ShockBar,
+};
 use std::fmt::Write;
 
 /// Escape HTML special characters so untrusted data can never inject markup or script.
@@ -22,6 +24,10 @@ pub fn escape_html(s: &str) -> String {
 
 /// Dual-panel SVG showing Equity curve (top) and inverted Drawdown % (bottom).
 pub fn svg_equity_drawdown(points: &[CurvePoint]) -> String {
+    equity_chart(points, "eqGrad")
+}
+
+pub(super) fn equity_chart(points: &[CurvePoint], gradient: &str) -> String {
     if points.is_empty() {
         return "<div class=\"empty\">No equity curve data available.</div>".into();
     }
@@ -69,24 +75,33 @@ pub fn svg_equity_drawdown(points: &[CurvePoint]) -> String {
     let last_x = x_at(points.len() - 1);
     let first_x = x_at(0);
     let eq_base = eq_top + eq_h;
+    let markers = if let [p] = points {
+        format!(
+            r##"<circle cx="{first_x}" cy="{:.1}" r="3" fill="#10b981"/><circle cx="{first_x}" cy="{:.1}" r="3" fill="#ef4444"/>"##,
+            y_eq(p.equity_usd),
+            y_dd(p.drawdown_pct)
+        )
+    } else {
+        String::new()
+    };
 
     format!(
         "<svg viewBox=\"0 0 {w} {h}\" class=\"chart\" role=\"img\" aria-label=\"Equity and Drawdown\">\
-        <defs><linearGradient id=\"eqGrad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\
+        <defs><linearGradient id=\"{gradient}\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\
         <stop offset=\"0%\" stop-color=\"#10b981\" stop-opacity=\"0.35\"/>\
         <stop offset=\"100%\" stop-color=\"#10b981\" stop-opacity=\"0.02\"/></linearGradient></defs>\
         <line x1=\"{pad_l}\" y1=\"{eq_top}\" x2=\"{last_x:.1}\" y2=\"{eq_top}\" stroke=\"#1f2937\" stroke-dasharray=\"3,3\"/>\
         <line x1=\"{pad_l}\" y1=\"{eq_base}\" x2=\"{last_x:.1}\" y2=\"{eq_base}\" stroke=\"#334155\"/>\
         <text x=\"6\" y=\"{:.1}\" fill=\"#94a3b8\" font-size=\"11\">${max_eq:.0}</text>\
         <text x=\"6\" y=\"{:.1}\" fill=\"#94a3b8\" font-size=\"11\">${min_eq:.0}</text>\
-        <polygon points=\"{first_x:.1},{eq_base:.1} {eq_pts}{last_x:.1},{eq_base:.1}\" fill=\"url(#eqGrad)\"/>\
+        <polygon points=\"{first_x:.1},{eq_base:.1} {eq_pts}{last_x:.1},{eq_base:.1}\" fill=\"url(#{gradient})\"/>\
         <polyline points=\"{eq_pts}\" fill=\"none\" stroke=\"#10b981\" stroke-width=\"2.2\"/>\
         <line x1=\"{pad_l}\" y1=\"{dd_top}\" x2=\"{last_x:.1}\" y2=\"{dd_top}\" stroke=\"#334155\"/>\
         <text x=\"6\" y=\"{:.1}\" fill=\"#94a3b8\" font-size=\"10\">DD 0%</text>\
         <text x=\"6\" y=\"{:.1}\" fill=\"#f87171\" font-size=\"10\">-{max_dd:.2}%</text>\
         <polygon points=\"{first_x:.1},{dd_top:.1} {dd_pts}{last_x:.1},{dd_top:.1}\" fill=\"rgba(239,68,68,0.28)\"/>\
         <polyline points=\"{dd_pts}\" fill=\"none\" stroke=\"#ef4444\" stroke-width=\"1.6\"/>\
-        </svg>",
+        {markers}</svg>",
         eq_top + 10.,
         eq_base,
         dd_top + 10.,
@@ -354,6 +369,58 @@ pub fn svg_run_comparison(rows: &[ComparisonRow]) -> String {
         let _ = write!(
             svg,
             r##"<text x="890" y="{y}" text-anchor="end" fill="#e5e7eb" font-size="14">{value}</text></g>"##
+        );
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+/// Signed realized PnL on a common USD scale centered at zero.
+pub fn svg_paper_pair_pnl(pairs: &[PaperPairRow]) -> String {
+    if pairs.is_empty() {
+        return r#"<div class="empty">No paper pair PnL available.</div>"#.into();
+    }
+    let height = 32 * pairs.len() + 26;
+    let scale = pairs
+        .iter()
+        .map(|p| p.net_realized_pnl_usd.abs())
+        .fold(0., f64::max);
+    let mut svg = format!(
+        r##"<svg class="chart" viewBox="0 0 900 {height}" role="img" aria-label="Per-Pair Net Realized PnL">
+        <text x="530" y="13" text-anchor="middle" fill="#94a3b8" font-size="12">$0</text>
+        <path d="M530 18V{height}" stroke="#64748b"/>"##
+    );
+    for (i, p) in pairs.iter().enumerate() {
+        let y = 32 * i + 40;
+        let net = p.net_realized_pnl_usd;
+        let width = if scale > 0. {
+            net.abs() / scale * 240.
+        } else {
+            0.
+        };
+        let (x, color) = if net < 0. {
+            (530. - width, "#dc143c")
+        } else if net > 0. {
+            (530., "#10b981")
+        } else {
+            (530., "#94a3b8")
+        };
+        let label = escape_html(&p.pair);
+        let short = if p.pair.chars().count() > 36 {
+            format!(
+                "{}…",
+                escape_html(&p.pair.chars().take(35).collect::<String>())
+            )
+        } else {
+            label.clone()
+        };
+        let _ = write!(
+            svg,
+            r##"<g><title>{label} · {net:+.4} USD</title>
+            <text x="4" y="{y}" font-size="12" fill="#cbd5e1">{short}</text>
+            <rect x="{x:.2}" y="{}" width="{width:.2}" height="18" rx="3" fill="{color}"/>
+            <text x="895" y="{y}" text-anchor="end" font-size="13" fill="#e5e7eb">{net:+.4} USD</text></g>"##,
+            y - 14,
         );
     }
     svg.push_str("</svg>");

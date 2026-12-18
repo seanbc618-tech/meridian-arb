@@ -9,6 +9,14 @@ use std::collections::{btree_map::Entry, BTreeMap};
 
 const USD_TOLERANCE: f64 = 1e-6;
 
+fn clean_zero(v: f64) -> f64 {
+    if v.abs() < 1e-12 {
+        0.0
+    } else {
+        v
+    }
+}
+
 fn venue_key(venue: &str) -> String {
     venue.trim().to_ascii_lowercase()
 }
@@ -81,7 +89,9 @@ fn requirements(
             "treasury requirement overflow"
         );
         row.net_delta_usd = row.current_usd - row.total_required_usd;
-        row.remaining_deficit_usd = (-row.net_delta_usd).max(0.);
+        if row.net_delta_usd < 0. {
+            row.remaining_deficit_usd = -row.net_delta_usd;
+        }
     }
     Ok(rows.into_values().collect())
 }
@@ -210,17 +220,17 @@ pub fn plan_treasury(
     Ok(GlobalTreasuryReport {
         orders_submitted: false,
         config: cfg,
-        total_current_treasury_usd: current,
-        total_required_margin_usd: margin,
-        total_reserve_buffer_usd: reserve,
-        total_required_with_buffer_usd: margin + reserve,
+        total_current_treasury_usd: clean_zero(current),
+        total_required_margin_usd: clean_zero(margin),
+        total_reserve_buffer_usd: clean_zero(reserve),
+        total_required_with_buffer_usd: clean_zero(margin + reserve),
         fully_funded: unfunded <= USD_TOLERANCE,
-        total_unfunded_deficit_usd: unfunded,
-        total_transfer_usd: total,
-        same_quote_transfer_usd: same,
-        cross_quote_transfer_usd: cross,
-        weighted_avg_transfer_hours,
-        total_dead_capital_drag_usd: drag,
+        total_unfunded_deficit_usd: clean_zero(unfunded),
+        total_transfer_usd: clean_zero(total),
+        same_quote_transfer_usd: clean_zero(same),
+        cross_quote_transfer_usd: clean_zero(cross),
+        weighted_avg_transfer_hours: weighted_avg_transfer_hours.map(clean_zero),
+        total_dead_capital_drag_usd: clean_zero(drag),
         venues,
         transfers,
     })

@@ -1,12 +1,11 @@
 //! Offline JSON/CSV report loader assembling a unified `DashboardBundle`.
 
-use super::{comparison, model::*, DashboardOptions};
-use crate::global::paper::report::read_report as read_paper_report;
+use super::{comparison, model::*, paper_curve, DashboardOptions};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{fs, path::Path};
 
-fn read_optional_json(path: &Path) -> Result<Option<Value>> {
+pub(super) fn read_optional_json(path: &Path) -> Result<Option<Value>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -24,7 +23,7 @@ fn str_at(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
 }
 
-fn downsample_curve(raw: Vec<CurvePoint>, max_points: usize) -> Vec<CurvePoint> {
+pub(super) fn downsample_curve(raw: Vec<CurvePoint>, max_points: usize) -> Vec<CurvePoint> {
     if raw.len() <= max_points || max_points < 2 {
         return raw;
     }
@@ -318,21 +317,12 @@ fn ingest_friction_value(val: &Value, b: &mut DashboardBundle) {
     }
 }
 
-fn paper_report(dir: &Path) -> Result<Value> {
-    ensure!(
-        dir.is_dir(),
-        "paper-dir is not a directory: {}",
-        dir.display()
-    );
-    if let Some(saved) = read_optional_json(&dir.join("global_paper_report.json"))? {
-        Ok(saved)
-    } else {
-        Ok(serde_json::to_value(read_paper_report(dir)?)?)
-    }
-}
-
 fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Result<()> {
-    let rep_val = paper_report(dir)?;
+    let (rep_val, curve) = paper_curve::load(dir, true)?;
+    b.paper_equity_curve = curve;
+    if b.equity_curve.is_empty() {
+        b.equity_curve.clone_from(&b.paper_equity_curve);
+    }
     if compare {
         b.comparisons.push(comparison::paper(dir, &rep_val)?);
     }
@@ -374,29 +364,6 @@ fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Resul
                 net_realized_pnl_usd: f64_at(attr, "net_realized_pnl_usd").unwrap_or(0.),
                 ending_open_notional_usd: f64_at(attr, "ending_open_notional_usd").unwrap_or(0.),
             });
-        }
-    }
-    let eq_csv = dir.join("equity.csv");
-    if b.equity_curve.is_empty() && eq_csv.exists() {
-        let text =
-            fs::read_to_string(&eq_csv).with_context(|| format!("read {}", eq_csv.display()))?;
-        let mut raw = Vec::new();
-        for (idx, line) in text.lines().skip(1).enumerate() {
-            let cols: Vec<_> = line.split(',').collect();
-            if cols.len() >= 4 {
-                if let (Ok(eq), Ok(dd)) = (cols[2].parse::<f64>(), cols[3].parse::<f64>()) {
-                    if eq.is_finite() && dd.is_finite() {
-                        raw.push(CurvePoint {
-                            label: format!("P{}", idx + 1),
-                            equity_usd: eq,
-                            drawdown_pct: dd,
-                        });
-                    }
-                }
-            }
-        }
-        if !raw.is_empty() {
-            b.equity_curve = downsample_curve(raw, 180);
         }
     }
     Ok(())
@@ -448,7 +415,7 @@ pub(super) fn load_with_options(
     for dir in &options.compare_paper_dir {
         bundle
             .comparisons
-            .push(comparison::paper(dir, &paper_report(dir)?)?);
+            .push(comparison::paper(dir, &paper_curve::load(dir, false)?.0)?);
     }
     for dir in &options.compare_cycle_dir {
         let wf = read_optional_json(&dir.join("global_walk_forward.json"))?;

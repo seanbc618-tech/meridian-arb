@@ -12,13 +12,16 @@ use anyhow::{ensure, Result};
 use std::collections::BTreeMap;
 
 impl RotationScheduleRow {
-    fn score(&self, objective: RotateObjective) -> Option<f64> {
+    fn ranking_score(&self, objective: RotateObjective) -> Option<f64> {
         match objective {
             RotateObjective::RormCalmar => self.rorm_calmar,
             RotateObjective::RormApr => self.return_on_margin_apr_pct,
             RotateObjective::NetApr => Some(self.net_oos_apr_pct),
             RotateObjective::Calmar => self.calmar,
         }
+        // A missing ratio preserves capital only when net USD is nonnegative.
+        // Unscored losses stay behind scored losses, ordered by net USD.
+        .or_else(|| (self.net_oos_after_transfer_usd >= 0.).then_some(0.))
     }
 }
 
@@ -170,19 +173,7 @@ pub(super) fn evaluate(
         !schedules.is_empty(),
         "insufficient common UTC span for any rotation schedule"
     );
-    // All scores are finite. Option ordering puts missing scores last in descending order.
-    schedules.sort_by(|a, b| {
-        b.score(cfg.objective)
-            .partial_cmp(&a.score(cfg.objective))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                b.net_oos_after_transfer_usd
-                    .total_cmp(&a.net_oos_after_transfer_usd)
-            })
-            .then_with(|| a.cadence_days.cmp(&b.cadence_days))
-            .then_with(|| a.train_days.cmp(&b.train_days))
-            .then_with(|| a.min_regime.cmp(&b.min_regime))
-    });
+    rank_schedules(&mut schedules, cfg.objective);
     Ok(GlobalRotateReport {
         orders_submitted: false,
         config: cfg,
@@ -192,4 +183,20 @@ pub(super) fn evaluate(
         report_dir: None,
         csv_path: None,
     })
+}
+
+pub(super) fn rank_schedules(schedules: &mut [RotationScheduleRow], objective: RotateObjective) {
+    schedules.sort_by(|a, b| {
+        b.ranking_score(objective)
+            .partial_cmp(&a.ranking_score(objective))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.net_oos_after_transfer_usd
+                    .partial_cmp(&a.net_oos_after_transfer_usd)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.cadence_days.cmp(&b.cadence_days))
+            .then_with(|| a.train_days.cmp(&b.train_days))
+            .then_with(|| a.min_regime.cmp(&b.min_regime))
+    });
 }

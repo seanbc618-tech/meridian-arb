@@ -122,6 +122,8 @@ pub struct DashboardBundle {
     pub kpis: Vec<KpiCard>,
     pub alerts: Vec<AlertRow>,
     pub equity_curve: Vec<CurvePoint>,
+    #[serde(default)]
+    pub paper_equity_curve: Vec<CurvePoint>,
     pub oos_folds: Vec<FoldBar>,
     pub allocations: Vec<AllocationRow>,
     pub correlation: Option<CorrMatrix>,

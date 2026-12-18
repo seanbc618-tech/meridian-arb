@@ -102,6 +102,9 @@ fn cash_spot_and_tiered_perp_reserve() -> Result<()> {
     assert_eq!(hip.total_required_usd, 15_000.);
     assert_eq!(r.total_unfunded_deficit_usd, 25_687.5);
     assert_eq!(r.weighted_avg_transfer_hours, None);
+    let md = r.markdown()?;
+    assert!(!md.contains("-0.00"));
+    assert!(!r.json()?.contains(": -0.0"));
     Ok(())
 }
 

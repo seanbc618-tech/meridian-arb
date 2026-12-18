@@ -234,3 +234,35 @@ fn cached_routes_cover_the_registry_without_requiring_download_adapters() -> Res
     assert!(evaluate_rotation_grid(&[unknown], &daily()).is_err());
     Ok(())
 }
+
+#[test]
+fn positive_calmar_beats_idle_and_idle_beats_losses() -> Result<()> {
+    let archive = archive("BTC", "hl_perp", &[0.005; 3]);
+    let template = evaluate_rotation_grid(&[archive], &daily())?
+        .schedules
+        .remove(0);
+    let row = |score, net, cadence| RotationScheduleRow {
+        calmar: score,
+        rorm_calmar: score,
+        return_on_margin_apr_pct: score,
+        net_oos_after_transfer_usd: net,
+        cadence_days: cadence,
+        ..template.clone()
+    };
+    for objective in [
+        RotateObjective::Calmar,
+        RotateObjective::RormCalmar,
+        RotateObjective::RormApr,
+    ] {
+        let mut rows = [
+            row(Some(-93.75), -10., 4),
+            row(None, 0., 2),
+            row(Some(1.), 5., 1),
+            row(None, -20., 5),
+            row(Some(0.), 0., 3),
+        ];
+        engine::rank_schedules(&mut rows, objective);
+        assert_eq!(rows.map(|r| r.cadence_days), [1, 2, 3, 4, 5]);
+    }
+    Ok(())
+}

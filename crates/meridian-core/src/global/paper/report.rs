@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 #[derive(Default, Serialize)]
-struct PairAttribution {
+pub(in crate::global) struct PairAttribution {
     opens: u64,
     increases: u64,
     closes: u64,
@@ -24,7 +24,29 @@ struct PairAttribution {
     funding_usd: f64,
     fees_usd: f64,
     net_realized_pnl_usd: f64,
-    ending_open_notional_usd: f64,
+    pub(in crate::global) ending_open_notional_usd: f64,
+}
+
+impl PairAttribution {
+    pub(in crate::global) fn record(&mut self, kind: PaperActionKind, pnl_usd: f64, fee_usd: f64) {
+        match kind {
+            PaperActionKind::Open => self.opens += 1,
+            PaperActionKind::Increase => self.increases += 1,
+            PaperActionKind::Reduce => {
+                self.reduces += 1;
+                self.realized_spread_usd += pnl_usd;
+            }
+            PaperActionKind::Close => {
+                self.closes += 1;
+                self.realized_spread_usd += pnl_usd;
+            }
+            PaperActionKind::FundingAccrual => self.funding_usd += pnl_usd,
+            PaperActionKind::Blocked => self.blocked += 1,
+            _ => {}
+        }
+        self.fees_usd += fee_usd;
+        self.net_realized_pnl_usd = self.realized_spread_usd + self.funding_usd - self.fees_usd;
+    }
 }
 
 #[derive(Serialize)]
@@ -189,24 +211,10 @@ impl PaperReport {
             _ => {}
         }
         if let Some(key) = &e.pair_key {
-            let p = self.pairs.entry(key.clone()).or_default();
-            match e.kind {
-                PaperActionKind::Open => p.opens += 1,
-                PaperActionKind::Increase => p.increases += 1,
-                PaperActionKind::Reduce => {
-                    p.reduces += 1;
-                    p.realized_spread_usd += e.pnl_usd;
-                }
-                PaperActionKind::Close => {
-                    p.closes += 1;
-                    p.realized_spread_usd += e.pnl_usd;
-                }
-                PaperActionKind::FundingAccrual => p.funding_usd += e.pnl_usd,
-                PaperActionKind::Blocked => p.blocked += 1,
-                _ => {}
-            }
-            p.fees_usd += e.fee_usd;
-            p.net_realized_pnl_usd = p.realized_spread_usd + p.funding_usd - p.fees_usd;
+            self.pairs
+                .entry(key.clone())
+                .or_default()
+                .record(e.kind, e.pnl_usd, e.fee_usd);
         }
     }
 

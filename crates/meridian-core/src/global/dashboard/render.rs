@@ -2,8 +2,8 @@
 
 use super::{
     charts::{
-        escape_html, svg_correlation_heatmap, svg_equity_drawdown, svg_liq_gauges, svg_oos_folds,
-        svg_run_comparison, svg_stress_waterfall,
+        equity_chart, escape_html, svg_correlation_heatmap, svg_equity_drawdown, svg_liq_gauges,
+        svg_oos_folds, svg_paper_pair_pnl, svg_run_comparison, svg_stress_waterfall,
     },
     model::{ComparisonRow, DashboardBundle, Tone},
 };
@@ -154,7 +154,7 @@ pub fn render_dashboard_html(b: &DashboardBundle) -> Result<String> {
         "<section id=\"tab-overview\" class=\"panel active\">\
         <div class=\"card\"><h2>Equity &amp; Drawdown Curve</h2>{}</div>\
         <div class=\"card\"><h2>Institutional Desk Alerts ({})</h2>",
-        svg_equity_drawdown(&b.equity_curve),
+        equity_chart(&b.equity_curve, "overviewGrad"),
         b.alerts.len(),
     )?;
     if b.alerts.is_empty() {
@@ -282,7 +282,15 @@ pub fn render_dashboard_html(b: &DashboardBundle) -> Result<String> {
     out.push_str("</div></section>");
 
     // Tab 5: Paper Execution
-    out.push_str("<section id=\"tab-paper\" class=\"panel\"><div class=\"card\"><h2>7×24 Multi-Venue Paper Execution Attribution</h2>");
+    writeln!(
+        out,
+        r#"<section id="tab-paper" class="panel">
+        <div class="card"><h2>Paper Equity &amp; Drawdown Curve</h2>{}</div>
+        <div class="card"><h2>Per-Pair Net Realized PnL</h2>{}</div>
+        <div class="card"><h2>7×24 Multi-Venue Paper Execution Attribution</h2>"#,
+        svg_equity_drawdown(&b.paper_equity_curve),
+        svg_paper_pair_pnl(&b.paper_pairs),
+    )?;
     if b.paper_pairs.is_empty() {
         out.push_str("<div class=\"empty\">Pass --paper-dir &lt;RUN_DIR&gt; to display 7×24 paper trading attribution.</div>");
     } else {

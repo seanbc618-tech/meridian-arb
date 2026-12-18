@@ -4,6 +4,7 @@ pub mod charts;
 mod comparison;
 pub mod loader;
 pub mod model;
+mod paper_curve;
 pub mod render;
 
 use crate::{download::report_directory, venues::paths::resolve_output_dir};
