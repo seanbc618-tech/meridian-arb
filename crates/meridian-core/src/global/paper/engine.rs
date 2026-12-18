@@ -177,7 +177,9 @@ impl GlobalPaperEngine {
                         .unwrap_or(i64::MAX);
                     s.cooldown_until_ms.insert(key.clone(), until);
                 }
-            } else if target < notional_usd {
+            } else if target < notional_usd
+                && (target == 0. || notional_usd - target >= self.cfg.min_trade_notional_usd)
+            {
                 poll.reduce(&mut s, &key, target, o, "target_reduction");
             }
         }
@@ -204,6 +206,9 @@ impl GlobalPaperEngine {
             let amount = (target - current).min(room);
             if amount <= 0. {
                 poll.record(&s, PaperActionKind::Blocked, Some(&key), "exposure_cap");
+            } else if amount < self.cfg.min_trade_notional_usd {
+                // A large target can still leave only a tiny fill under the exposure caps.
+                continue;
             } else if let Some(o) = observed.get(&key).filter(|o| poll.entry_allowed(o)) {
                 poll.increase(&mut s, &key, k, amount, o)?;
             } else {

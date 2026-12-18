@@ -290,3 +290,163 @@ fn reentry_cooldown_and_min_hold_prevent_whipsaw_churn() -> Result<()> {
     assert_eq!(engine.state().positions.len(), 1);
     Ok(())
 }
+
+#[test]
+fn default_trade_floor_allows_small_trades() -> Result<()> {
+    let (mut target, obs) = route();
+    let cfg = GlobalPaperConfig::default();
+    assert_eq!(cfg.min_trade_notional_usd, 0.);
+    let mut engine = GlobalPaperEngine::new(cfg)?;
+    for (size, kind, delta) in [
+        (100., PaperActionKind::Open, 100.),
+        (140., PaperActionKind::Increase, 40.),
+        (100., PaperActionKind::Reduce, -40.),
+    ] {
+        target.target_notional_usd = size;
+        let events = engine.step(0, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, kind);
+        assert_eq!(events[0].notional_delta_usd, delta);
+    }
+    Ok(())
+}
+
+#[test]
+fn trade_floor_filters_small_fills_after_exposure_caps_and_allows_equality() -> Result<()> {
+    let (mut target, obs) = route();
+    let mut engine = GlobalPaperEngine::new(GlobalPaperConfig {
+        min_trade_notional_usd: 250.,
+        ..GlobalPaperConfig::default()
+    })?;
+    for (size, expected) in [
+        (100., None),
+        (250., Some(PaperActionKind::Open)),
+        (290., None),
+        (210., None),
+        (500., Some(PaperActionKind::Increase)),
+        (250., Some(PaperActionKind::Reduce)),
+        (24_960., Some(PaperActionKind::Increase)),
+        (30_000., None), // Only $40 left under the $25k cap.
+    ] {
+        let before = serde_json::to_vec(&engine.state().positions)?;
+        let fees = engine.state().total_fees_usd;
+        target.target_notional_usd = size;
+        let events = engine.step(0, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+        if let Some(kind) = expected {
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].kind, kind);
+            assert_eq!(
+                engine.state().positions["BTC|binance_spot|hl_perp"].notional_usd,
+                size
+            );
+        } else {
+            assert!(events.is_empty());
+            assert_eq!(before, serde_json::to_vec(&engine.state().positions)?);
+            assert_eq!(fees, engine.state().total_fees_usd);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn trade_floor_never_blocks_full_exits() -> Result<()> {
+    let (mut target, obs) = route();
+    target.target_notional_usd = 2_000.;
+    let mut cfg = GlobalPaperConfig {
+        capital_usd: 10_000.,
+        ..GlobalPaperConfig::default()
+    };
+    let mut opened = GlobalPaperEngine::new(cfg.clone())?;
+    opened.step(0, std::slice::from_ref(&target), std::slice::from_ref(&obs))?;
+    cfg.min_trade_notional_usd = 5_000.;
+    for (signal, reason) in [
+        ("target_removed", "target_reduction"),
+        ("target_zero", "target_reduction"),
+        ("funding_flip", "funding_flip"),
+        ("soft_circuit", "position_drawdown"),
+        ("hard_circuit", "hard_drawdown"),
+        ("comparability_hazard", "comparability_hazard"),
+    ] {
+        let mut engine = GlobalPaperEngine::from_state(cfg.clone(), opened.state().clone())?;
+        let mut targets = vec![target.clone()];
+        let mut o = obs.clone();
+        match signal {
+            "target_removed" => targets.clear(),
+            "target_zero" => targets[0].target_notional_usd = 0.,
+            "funding_flip" => o.live_funding_apr_pct = Some(-3.),
+            "soft_circuit" => o.long_exit_vwap = Some(70.),
+            "hard_circuit" => o.long_exit_vwap = Some(50.),
+            _ => o.warnings.push("missing_reference_price".into()),
+        }
+        let events = engine.step(1, &targets, &[o])?;
+        assert!(
+            events.iter().any(|e| e.kind == PaperActionKind::Close
+                && e.reason == reason
+                && e.notional_delta_usd == -2_000.),
+            "{signal}"
+        );
+        assert!(engine.state().positions.is_empty());
+        assert_eq!(engine.state().hard_circuit, signal == "hard_circuit");
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_trade_floor_overrides_saved_config_and_can_be_disabled() -> Result<()> {
+    use std::fs;
+
+    let config = crate::config::load_config(None)?;
+    let dir = crate::download::report_directory(&std::env::temp_dir())?;
+    let (mut target, obs) = route();
+    target.target_notional_usd = 100.;
+    let snapshot = runtime::Snapshot {
+        schema_version: 1,
+        ts_ms: 0,
+        poll_index: 1,
+        orders_submitted: false,
+        targets: vec![target],
+        observations: vec![obs],
+        preflight_errors: vec![],
+    };
+    let source = dir.join("snapshots.jsonl");
+    fs::write(&source, serde_json::to_vec(&snapshot)?)?;
+    let baseline = runtime::replay(&config, &source, &dir)?;
+    let replay = |input: &std::path::Path, floor| {
+        let overrides = GlobalPaperReplayOverrides {
+            min_trade_notional_usd: Some(floor),
+            ..Default::default()
+        };
+        assert!(!overrides.is_empty());
+        runtime::replay_with_overrides(&config, &input.join("snapshots.jsonl"), &dir, &overrides)
+    };
+    let filtered = replay(&baseline, 250.)?;
+    assert!(fs::read(filtered.join("events.jsonl"))?.is_empty());
+    let md = fs::read_to_string(filtered.join("global_paper_report.md"))?;
+    assert!(md.contains("| min_trade_notional_usd | 250 |"));
+    let disabled = replay(&filtered, 0.)?;
+    assert!(!fs::read(baseline.join("events.jsonl"))?.is_empty());
+    for file in [
+        "state.json",
+        "events.jsonl",
+        "stop_summary.json",
+        "config.json",
+    ] {
+        assert_eq!(
+            fs::read(baseline.join(file))?,
+            fs::read(disabled.join(file))?
+        );
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn invalid_trade_floors_are_rejected() {
+    for floor in [-1., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let cfg = GlobalPaperConfig {
+            min_trade_notional_usd: floor,
+            ..GlobalPaperConfig::default()
+        };
+        assert!(cfg.validate().is_err());
+    }
+}

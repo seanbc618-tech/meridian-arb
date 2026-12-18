@@ -77,6 +77,9 @@ pub(crate) struct GlobalPaperArgs {
     reentry_cooldown_secs: Option<u64>,
     #[arg(long)]
     min_hold_secs: Option<u64>,
+    /// Minimum open or partial rebalance size in USD (default 0). Full exits are exempt.
+    #[arg(long, allow_negative_numbers = true, value_name = "USD")]
+    min_trade_notional_usd: Option<f64>,
 }
 
 pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
@@ -89,6 +92,7 @@ pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
         exit_confirm_polls: args.exit_confirm_polls,
         reentry_cooldown_secs: args.reentry_cooldown_secs,
         min_hold_secs: args.min_hold_secs,
+        min_trade_notional_usd: args.min_trade_notional_usd,
     };
     let dir = match (args.replay_snapshots, args.targets_file) {
         (Some(input), None) => runtime::replay_with_overrides(

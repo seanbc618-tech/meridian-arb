@@ -18,6 +18,10 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PaperConfigOverrides {
     pub max_hold_dd_bps: Option<f64>,
@@ -27,7 +31,10 @@ pub struct PaperConfigOverrides {
     pub exit_confirm_polls: Option<u32>,
     pub reentry_cooldown_secs: Option<u64>,
     pub min_hold_secs: Option<u64>,
+    pub min_trade_notional_usd: Option<f64>,
 }
+
+pub use PaperConfigOverrides as GlobalPaperReplayOverrides;
 
 impl PaperConfigOverrides {
     pub fn is_empty(&self) -> bool {
@@ -38,6 +45,7 @@ impl PaperConfigOverrides {
             && self.exit_confirm_polls.is_none()
             && self.reentry_cooldown_secs.is_none()
             && self.min_hold_secs.is_none()
+            && self.min_trade_notional_usd.is_none()
     }
 
     pub fn apply(&self, cfg: &mut GlobalPaperConfig) {
@@ -61,6 +69,9 @@ impl PaperConfigOverrides {
         }
         if let Some(v) = self.min_hold_secs {
             cfg.min_hold_secs = v;
+        }
+        if let Some(v) = self.min_trade_notional_usd {
+            cfg.min_trade_notional_usd = v;
         }
     }
 }
@@ -86,6 +97,8 @@ pub struct GlobalPaperConfig {
     pub reentry_cooldown_secs: u64,
     #[serde(default)]
     pub min_hold_secs: u64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub min_trade_notional_usd: f64,
 }
 
 impl Default for GlobalPaperConfig {
@@ -107,6 +120,7 @@ impl Default for GlobalPaperConfig {
             exit_confirm_polls: 1,
             reentry_cooldown_secs: 0,
             min_hold_secs: 0,
+            min_trade_notional_usd: 0.,
         }
     }
 }
@@ -152,6 +166,10 @@ impl GlobalPaperConfig {
         ensure!(
             self.exit_confirm_polls >= 1,
             "exit-confirm-polls must be >= 1"
+        );
+        ensure!(
+            self.min_trade_notional_usd.is_finite() && self.min_trade_notional_usd >= 0.,
+            "min-trade-notional-usd must be finite and >= 0"
         );
         Ok(())
     }

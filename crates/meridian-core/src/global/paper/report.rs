@@ -66,6 +66,8 @@ pub struct PaperReport {
     poll_errors: u64,
     longest_poll_gap_seconds: f64,
     initial_equity_usd: f64,
+    #[serde(skip)]
+    min_trade_notional_usd: f64,
     return_pct: f64,
     stop: StopSummary,
     soft_circuit_triggers: u64,
@@ -80,6 +82,7 @@ pub struct PaperReport {
 pub fn read_report(dir: &Path) -> Result<PaperReport> {
     let cfg: super::GlobalPaperConfig = read_json(&dir.join("config.json"))?;
     let limit = cfg.max_funding_gap_secs;
+    let min_trade_notional_usd = cfg.min_trade_notional_usd;
     let mut engine = GlobalPaperEngine::new(cfg)?;
     let saved: GlobalPaperState = read_json(&dir.join("state.json"))?;
     let stop: StopSummary = read_json(&dir.join("stop_summary.json"))?;
@@ -111,6 +114,7 @@ pub fn read_report(dir: &Path) -> Result<PaperReport> {
         poll_errors: 0,
         longest_poll_gap_seconds: 0.,
         initial_equity_usd: saved.initial_capital_usd,
+        min_trade_notional_usd,
         return_pct: (saved.equity_usd / saved.initial_capital_usd - 1.) * 100.,
         stop,
         soft_circuit_triggers: 0,
@@ -244,6 +248,10 @@ impl PaperReport {
             (
                 "Initial equity USD",
                 format!("{:.2}", self.initial_equity_usd),
+            ),
+            (
+                "min_trade_notional_usd",
+                self.min_trade_notional_usd.to_string(),
             ),
             (
                 "Final equity USD",
