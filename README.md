@@ -4,7 +4,7 @@
 
 **Meridian** is a pure-Rust, read-only **global multi-asset arbitrage operating system** — spanning discovery, mark-to-market basis backtesting, zero-lookahead walk-forward OOS research, 7×24 multi-venue paper trading, institutional margin/liquidation & L2 capacity friction modeling, and L2 pre-trade verification across **42 crypto & RWA (tokenized US equities, ETFs, commodities, FX) venues worldwide**.
 
-> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `376/376` offline workspace tests passing.
+> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `383/383` offline workspace tests passing.
 
 ---
 
@@ -14,6 +14,7 @@
 - **True Hourly Basis + Settled Funding MTM**: Full-coverage 60–90 day historical engines across **37 funding-carry venues** and **34 hourly candle basis-MTM venues** — supporting 15-venue **Crypto Spot-Perp Cash & Carry** (including 5 bps taker `mexc_spot`, `bingx_spot`, `poloniex_spot`, `xt_spot`, & fiat-USD `coinbase_spot` / `bitfinex_spot` / `cryptocom_spot`, strictly Spot-long-only) and cross-venue Perp-Perp / RWA spreads.
 - **Zero-Lookahead Walk-Forward, Risk-Parity (`inv-vol`), Regime & Persistence Gating**: Rolling out-of-sample portfolio simulation (`--carry-over` delta-turnover fees, exact water-filling `--weight-mode inv-vol`, causal `--min-entry-basis-bps`, `--min-persistence-pct`, `--max-pair-corr`, `--max-quote-mismatch-pct`, `--min-regime`), AR(1) funding half-life & regime classification (`global-regime`), synchronized hourly MTM correlation (`global-correlation`), and a 4-pillar Tier A / B / C scorer.
 - **Institutional Margin/Liquidation & L2 Capacity Friction (`global-margin` / `global-friction`)**: Conservative 42-venue tiered collateral (1× cash spot vs tiered perp IMR/MMR), exact long/short liquidation distance, ±20/35/50% directional rally/crash top-up shock tables, live `$1k → $250k` non-linear L2 VWAP impact ladders, and cross-venue transfer dead-capital drag.
+- **Multi-venue treasury planning (`global-treasury`)** computes the cash needed at each venue from `global_basis_portfolio.json`. Add `--balances-file` to plan transfers, with same-quote routes first and a configurable reserve on perpetual margin. No funds move.
 - **One-Command Institutional Desk Cycle (`global-cycle`), 7×24 Paper Daemon (`global-paper`) & Interactive HTML Dashboard (`global-dashboard`)**: Chains Scorecard → Walk-Forward OOS → Basis Portfolio → Margin & Liquidation Tiers (`global-margin`) → Scenario + Stablecoin Depeg Stress (`global-stress`) → Hourly MTM Correlation (`global-correlation`) → Live L2 Preflight → Dual-Gated Rebalance → 6-Pillar Desk Brief → Threshold Alerts (`global-alerts`) → Zero-CDN Dark-Mode HTML Desk (`global_dashboard.html`) into one atomic, **22-file byte-identical** replayable `run_*` directory, paired with a PID-locked, crash-recoverable 7×24 multi-venue paper engine.
 - **Locked Legacy Parity**: Fully preserves the original 24h-validated Hyperliquid × OKX deterministic paper-trading, L2 replay, and stress-testing suite in strict isolation.
 
@@ -61,7 +62,7 @@ Deep engineering notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and 
 Requires **Rust 1.88+** (verified on `rustc 1.100.1`). Run all commands from the repository root. The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary and uses the library in `crates/meridian-core`.
 
 ```bash
-# 1. Offline verification (376 tests, zero network, frozen archives untouched)
+# 1. Offline verification (383 tests, zero network, frozen archives untouched)
 cargo test --workspace --locked
 cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
@@ -133,6 +134,7 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-rebalance` | Offline | Risk-reducing-first read-only rebalance planner with live APR, breakeven & L2 entry-basis gates |
 | `global-stress` | Offline | Institutional shock suite (funding haircut/inversion, 50–200 bps basis blowout, 50–200 bps cross-quote stablecoin depeg, 2–3× cost, custody default, 1h/24h/168h tails) |
 | `global-margin` | Offline | 42-venue conservative margin tiers (1× cash spot vs tiered perp IMR/MMR), exact long/short liquidation distance & ±20/35/50% directional top-up shocks |
+| `global-treasury` | Offline | Plan collateral transfers across 42 venues and report residual deficits, settlement times and opportunity cost. Omit `--balances-file` to see initial funding needs |
 | `global-friction` | Offline / Live | Cross-venue transfer latency dead-capital drag (`--rebalance-file`) & live `$1k → $250k` non-linear L2 VWAP capacity/impact ladders (`--live-targets`) |
 | `global-correlation` | Offline | Synchronized hourly MTM return correlation matrix, `N_eff` effective independent bets & redundancy alerts |
 | `global-regime` | Offline | Settled funding AR(1) mean-reversion half-life, sign-flip rate, breakeven safety ratio & Structural/Persistent/Spiky classification |

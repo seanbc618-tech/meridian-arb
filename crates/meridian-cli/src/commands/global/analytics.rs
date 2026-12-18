@@ -342,7 +342,7 @@ pub(crate) struct GlobalMarginArgs {
 
 pub(crate) fn global_margin(args: GlobalMarginArgs) -> Result<i32> {
     use meridian_core::global::margin::{run_margin, MarginConfig};
-    let report = run_margin(
+    let r = run_margin(
         &args.portfolio_file,
         MarginConfig {
             perp_target_leverage: args.perp_leverage,
@@ -352,14 +352,48 @@ pub(crate) fn global_margin(args: GlobalMarginArgs) -> Result<i32> {
         &load_config(None)?.repo_root,
         args.reports_dir.as_deref(),
     )?;
-    println!(
-        "{}",
-        if args.json {
-            report.json()?
-        } else {
-            report.markdown()?
-        }
-    );
+    let output = if args.json { r.json()? } else { r.markdown()? };
+    println!("{output}");
+    Ok(0)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalTreasuryArgs {
+    #[arg(long, value_name = "PATH")]
+    portfolio_file: PathBuf,
+    #[arg(long, default_value_t = 3., allow_negative_numbers = true)]
+    perp_leverage: f64,
+    #[arg(long)]
+    json: bool,
+    #[arg(long, value_name = "DIR")]
+    reports_dir: Option<PathBuf>,
+    /// Omit to show funding requirements with zero starting cash.
+    #[arg(long, value_name = "PATH")]
+    balances_file: Option<PathBuf>,
+    #[arg(long, default_value_t = 20., allow_negative_numbers = true)]
+    perp_reserve_buffer_pct: f64,
+    #[arg(long, default_value_t = 6., allow_negative_numbers = true)]
+    opportunity_apr_pct: f64,
+    #[arg(long, default_value_t = 50., allow_negative_numbers = true)]
+    min_transfer_usd: f64,
+}
+
+pub(crate) fn global_treasury(args: GlobalTreasuryArgs) -> Result<i32> {
+    use meridian_core::global::treasury::{run_treasury, TreasuryConfig};
+    let r = run_treasury(
+        &args.portfolio_file,
+        args.balances_file.as_deref(),
+        TreasuryConfig {
+            perp_leverage: args.perp_leverage,
+            perp_reserve_buffer_pct: args.perp_reserve_buffer_pct,
+            opportunity_apr_pct: args.opportunity_apr_pct,
+            min_transfer_usd: args.min_transfer_usd,
+        },
+        &meridian_core::config::default_repo_root()?,
+        args.reports_dir.as_deref(),
+    )?;
+    let output = if args.json { r.json()? } else { r.markdown()? };
+    println!("{output}");
     Ok(0)
 }
 
@@ -383,7 +417,7 @@ pub(crate) struct GlobalFrictionArgs {
 
 pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
     use meridian_core::global::friction::{run_friction, FrictionConfig};
-    let report = run_friction(
+    let r = run_friction(
         &load_config(None)?,
         args.rebalance_file.as_deref(),
         args.live_targets.as_deref(),
@@ -394,14 +428,8 @@ pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
         },
         args.reports_dir.as_deref(),
     )?;
-    println!(
-        "{}",
-        if args.json {
-            report.json()?
-        } else {
-            report.markdown()?
-        }
-    );
+    let output = if args.json { r.json()? } else { r.markdown()? };
+    println!("{output}");
     Ok(0)
 }
 

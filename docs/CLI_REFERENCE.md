@@ -2,7 +2,7 @@
 
 The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary using the library in `crates/meridian-core`. From the repository root, run `cargo run -p meridian-cli --locked -- <command>` or `./paper/run.sh <command>`. Examples starting with `meridian` assume the binary is on your `PATH`.
 
-All commands support `-h, --help`. Use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`. The full offline suite contains 376 tests.
+All commands support `-h, --help`. Use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`. The full offline suite contains 383 tests.
 
 Where supported, `--reports-dir <DIR>` specifies the parent for a fresh `run_*` output directory. Its default is `paper/reports/rust`. `doctor`, `snapshots-inspect`, `archive-inspect`, `stress-l2`, and `global-scan` write only to stdout by default. Switches default to off. A missing `--strategy <NAME>` uses the configured strategy (`hl_okx_basis` in the checked-in configuration). All examples that write files use an isolated temporary directory.
 
@@ -620,6 +620,51 @@ margin), exact long/short liquidation distance %, portfolio capital efficiency,
 and ±20/35/50% directional rally/crash top-up deficits. `global-cycle` also
 runs `global-margin` automatically (`--perp-leverage`, `--min-liq-distance-pct`),
 producing 21 deterministic files per full cycle.
+
+### `global-treasury` offline collateral and transfers
+
+Use an exported `global_basis_portfolio.json` to inspect initial funding,
+then supply a cash snapshot to plan transfers.
+
+```sh
+meridian global-treasury --portfolio-file global_basis_portfolio.json
+meridian global-treasury --portfolio-file global_basis_portfolio.json \
+  --balances-file balances.json --perp-leverage 3 --perp-reserve-buffer-pct 20 \
+  --opportunity-apr-pct 6 --min-transfer-usd 50 --json --reports-dir /tmp/global-treasury
+```
+
+Only `--portfolio-file` is required. Missing balances default to zero,
+including when the entire file is omitted. Supply one finite, nonnegative
+USD amount per venue. The 42 registered venues and HIP-3 names such as
+`hl_hip3_xyz` are supported. These three JSON inputs are equivalent.
+
+```json
+{"mexc_spot":35000,"extended_perp":25000}
+```
+```json
+[{"venue":"mexc_spot","usd":35000},{"venue":"extended_perp","usd":25000}]
+```
+```json
+{"balances":[{"venue":"mexc_spot","usd":35000},{"venue":"extended_perp","usd":25000}]}
+```
+
+| Option | Default | Meaning |
+|---|---:|---|
+| `--perp-leverage` | 3 | Target leverage in (1, 20], capped per leg by its margin tier |
+| `--perp-reserve-buffer-pct` | 20 | Extra cash as a percentage of perpetual initial margin, from 0 to 200. Spot requires full cash and no reserve |
+| `--opportunity-apr-pct` | 6 | Nonnegative annual opportunity cost applied during transit, using 8,760 hours per year |
+| `--min-transfer-usd` | 50 | Inclusive minimum per transfer. Set to 0 to allow any positive amount |
+
+Positive `net_delta_usd` is available to transfer. The planner uses matching
+settlement quotes (USD, USDT, USDC) first, then considers conversions.
+Skipped transfers can leave a shortfall even if total cash is sufficient.
+Check `total_unfunded_deficit_usd` and `fully_funded` (shortfall at most
+USD 0.000001). An underfunded plan is a valid report. The planner never
+moves funds or submits orders.
+
+Stdout defaults to Markdown. `--json` prints JSON. An explicit
+`--reports-dir` saves both `global_treasury.json` and `global_treasury.md`
+in a fresh `run_*` directory after validation.
 
 ### Non-linear L2 impact ladder & transfer drag
 

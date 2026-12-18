@@ -1,6 +1,6 @@
 # Meridian (`meridian-arb`) — Rust Architecture
 
-The `meridian_core` library in `crates/meridian-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/meridian-cli` builds the `meridian` binary and owns argument parsing and output-path validation. From the repository root, `cargo run -p meridian-cli --locked -- global-doctor` and `./paper/run.sh global-doctor` run the same offline checks. The wrapper uses the workspace’s only binary, `meridian`. Its `test` shortcut runs the locked workspace test suite (376 offline tests).
+The `meridian_core` library in `crates/meridian-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/meridian-cli` builds the `meridian` binary and owns argument parsing and output-path validation. From the repository root, `cargo run -p meridian-cli --locked -- global-doctor` and `./paper/run.sh global-doctor` run the same offline checks. The wrapper uses the workspace’s only binary, `meridian`. Its `test` shortcut runs the locked workspace test suite (383 offline tests).
 
 ## Paper runtime
 
@@ -421,6 +421,28 @@ fetching (`preflight/live.rs::fetch_live_books`). `global-friction` evaluates
 non-linear L2 VWAP slippage across `[1k, 5k, 10k, 25k, 50k, 100k, 250k]` USD
 rungs and dead-capital transfer drag across rebalance plans with zero order
 submission.
+
+### Multi-venue treasury planning
+
+`global/treasury/planner.rs::plan_treasury` is a pure, offline calculation.
+It joins the venues in a `MarginPortfolio` with those in a cash snapshot.
+Each venue must have a settlement quote, a margin tier and a transfer time.
+The planner calls `evaluate_margin` before aggregation so each leg retains
+its own notional tier. It sums legs in notional order for reproducible
+floating-point totals and adds the reserve only to perpetual margin.
+
+The greedy solver finishes all same-quote matches before considering
+conversions. Each pass ranks remaining deficits by size, largest first.
+Sources are ranked by `pair_transfer_hours`, then by descending surplus
+for same-quote matches. Venue name breaks ties. The solver leaves
+subminimum amounts unfunded and checks cash conservation and the transfer
+split within USD 0.000001. Opportunity cost is informational and leaves
+cash unchanged. The plan assumes equal USD value across quotes, with no
+conversion fees or slippage.
+
+`global/treasury/mod.rs::run_treasury` handles local files and validates
+the plan before creating a report directory. This standalone command
+does not change the cycle, contact exchanges or submit transfers.
 
 ### Zero-dependency interactive HTML trading desk dashboard
 

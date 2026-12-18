@@ -4,7 +4,7 @@
 
 **Meridian** 是一套纯 Rust 实现的只读 **全球多资产套利操作系统**——集跨市场机会发现、小时级盯市（MTM）回测、零前视滚动样本外（Walk-Forward OOS）研究、7×24 多所纸面交易、机构级保证金强平与 L2 容量摩擦建模、实盘 L2 盘口预检于一体，覆盖全球 **42 家加密与 RWA（代币化美股、ETF、大宗商品、外汇）交易场所**。
 
-> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `376/376` 项离线测试全通过。
+> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `383/383` 项离线测试全通过。
 
 ---
 
@@ -14,6 +14,7 @@
 - **真实小时级基差 + 已结算资金费 MTM 回测**：支持 **37 家历史资金费场所** 与 **34 家小时级基差 MTM 场所**（60–90 天全覆盖分页），全面覆盖 **15 所加密现货期现套利（含 5 bps 超低费率 `mexc_spot`、`bingx_spot`、`poloniex_spot`、`xt_spot` 与法币 USD `coinbase_spot` / `bitfinex_spot` / `cryptocom_spot`，全所现货严格禁裸空）** 与跨所永续/RWA 套利。
 - **零前视 Walk-Forward、逆波动率风险平价（`inv-vol`）与半衰期状态诊断**：支持滚动样本外组合评估（`--carry-over` 增量换手费 + 精确注水 `--weight-mode inv-vol` + 严格因果 `--min-entry-basis-bps`、`--min-persistence-pct`、`--max-pair-corr`、`--max-quote-mismatch-pct` 与 `--min-regime` 门禁）、AR(1) 资金费均值回归半衰期与状态分类（`global-regime`）、小时 MTM 相关性（`global-correlation`）及四维 Tier A / B / C 评级。
 - **机构级保证金强平与 L2 容量摩擦建模（`global-margin` / `global-friction`）**：覆盖全网 42 所保守保证金梯度（现货 1× 全额现金 vs 永续分层 IMR/MMR）、精确多空强平距离、±20/35/50% 单边暴涨暴跌补保压力表、实时 `$1k → $250k` 非线性 L2 盘口冲击阶梯与跨所转账死钱损耗。
+- **多交易所资金规划（`global-treasury`）** 根据 `global_basis_portfolio.json` 计算各所资金需求。传入 `--balances-file` 后优先匹配同结算币种的划转，并为永续保证金预留可调比例的准备金。仅生成计划，不实际划款。
 - **一键闭环交易台总控（`global-cycle`）、7×24 纸面交易（`global-paper`）与离线交互仪表盘（`global-dashboard`）**：单条命令串联评分卡 → 样本外 OOS → 组合配置 → 保证金强平梯度 → 情景与稳定币脱锚压测 → 相关性与 `N_eff` → 实时 L2 预检 → 双门禁调仓 → 六维简报 → 阈值告警 → 零外部依赖暗黑 HTML 交易台（`global_dashboard.html`），产出 **22 份逐字节可复现原子文件**，配套 PID 锁防重、崩溃可续跑的 7×24 多所纸面交易守护进程。
 - **严格隔离锁定基线**：完整保留经 24 小时真实墙钟验证的 Hyperliquid × OKX 纸面交易、L2 回放与压力测试套件，互不耦合。
 
@@ -61,7 +62,7 @@ flowchart LR
 需要 **Rust 1.88+**（已于 `rustc 1.100.1` 验证）。以下所有命令均在仓库根目录执行。`crates/meridian-cli` 下的 `meridian-cli` 包使用 `crates/meridian-core` 中的核心库，生成可执行文件 `meridian`。
 
 ```bash
-# 1. 离线全量校验（376 项测试，不碰外网、不覆盖冻结归档）
+# 1. 离线全量校验（383 项测试，不碰外网、不覆盖冻结归档）
 cargo test --workspace --locked
 cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
@@ -133,6 +134,7 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-rebalance` | 离线 | 「先减仓后开仓」只读调仓规划器，内置实时 APR、回本与 L2 入场基差门禁 |
 | `global-stress` | 离线 | 机构级组合压力测试（资金费腰斩/反转、50–200 bps 基差爆仓、50–200 bps 跨计价稳定币脱锚、2–3× 成本、单所违约与 1h/24h/168h 尾部） |
 | `global-margin` | 离线 | 全网 42 所保守保证金梯度（现货 1× 全额现金 vs 永续分层 IMR/MMR）、精确多空强平距离与 ±20/35/50% 单边补保压力表 |
+| `global-treasury` | 离线 | 覆盖 42 个场所，报告建议划转、剩余缺口、到账时延与资金占用成本。省略 `--balances-file` 可查看初始资金需求 |
 | `global-friction` | 离线 / 实时 | 跨所转账时延死钱损耗（`--rebalance-file`）与实时 `$1k → $250k` 非线性 L2 盘口冲击/容量阶梯（`--live-targets`） |
 | `global-correlation` | 离线 | 同步小时 MTM 收益相关性矩阵、`N_eff` 有效独立押注数与高相关冗余告警 |
 | `global-regime` | 离线 | 已结算资金费 AR(1) 半衰期、符号翻转率、回本安全比与 Structural/Persistent/Spiky 状态诊断 |

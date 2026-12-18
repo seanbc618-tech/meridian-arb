@@ -3432,3 +3432,73 @@ fn global_rotate_offline_grid_and_prevalidation() {
         assert!(!rejected.exists());
     }
 }
+
+#[test]
+fn global_treasury_offline_and_prevalidation() {
+    let temp = Temp::new();
+    let portfolio = temp.write(
+        "portfolio.json",
+        r#"{
+        "capital_usd":10000,"allocated_capital_usd":3000,
+        "allocations":[{"canonical_asset":"BTC","long_venue":"mexc_spot",
+                        "short_venue":"extended_perp","notional_usd":3000}]
+    }"#,
+    );
+    let command = || {
+        let mut cmd = cli();
+        cmd.args(["global-treasury", "--portfolio-file"])
+            .arg(&portfolio)
+            .arg("--json");
+        cmd
+    };
+    let empty = run(&mut command());
+    success(&empty);
+    let initial: Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(initial["total_current_treasury_usd"], 0.);
+    assert_eq!(initial["total_required_margin_usd"], 4000.);
+    assert_eq!(initial["total_reserve_buffer_usd"], 200.);
+    assert_eq!(initial["total_unfunded_deficit_usd"], 4200.);
+    assert_eq!(initial["fully_funded"], false);
+    assert!(initial["weighted_avg_transfer_hours"].is_null());
+
+    let balances = temp.write("cash.json", r#"{"mexc_spot":4200}"#);
+    let out = temp.0.join("treasury");
+    let funded = run(command()
+        .arg("--balances-file")
+        .arg(&balances)
+        .arg("--reports-dir")
+        .arg(&out));
+    success(&funded);
+    let doc: Value = serde_json::from_slice(&funded.stdout).unwrap();
+    assert_eq!(doc["orders_submitted"], false);
+    assert_eq!(doc["fully_funded"], true);
+    assert_eq!(doc["cross_quote_transfer_usd"], 1200.);
+    let dir = fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("global_treasury.json")).unwrap()).unwrap();
+    assert_eq!(doc, saved);
+    let md = fs::read_to_string(dir.join("global_treasury.md")).unwrap();
+    assert!(md.contains("mexc_spot (USDT)") && md.contains("extended_perp (USD)"));
+
+    let bad = temp.0.join("invalid");
+    refusal(
+        &run(command()
+            .args(["--perp-leverage", "1", "--reports-dir"])
+            .arg(&bad)),
+        "perp-leverage",
+    );
+    assert!(!bad.exists());
+    let negative = temp.write(
+        "negative.json",
+        r#"{"balances":[{"venue":"lighter","usd":-1}]}"#,
+    );
+    refusal(
+        &run(command()
+            .arg("--balances-file")
+            .arg(negative)
+            .arg("--reports-dir")
+            .arg(&bad)),
+        "balance",
+    );
+    assert!(!bad.exists());
+}

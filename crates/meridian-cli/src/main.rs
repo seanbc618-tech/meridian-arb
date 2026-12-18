@@ -55,6 +55,8 @@ enum Cmd {
     GlobalDeskBrief(global::GlobalDeskBriefArgs),
     GlobalStress(global::GlobalStressArgs),
     GlobalMargin(global::GlobalMarginArgs),
+    /// Plan venue collateral funding and cross-exchange transfers offline.
+    GlobalTreasury(global::GlobalTreasuryArgs),
     GlobalFriction(global::GlobalFrictionArgs),
     GlobalDashboard(global::GlobalDashboardArgs),
     GlobalAlerts(global::GlobalAlertsArgs),
@@ -228,6 +230,7 @@ fn main() -> Result<()> {
         Cmd::GlobalDeskBrief(args) => global::global_desk_brief(args),
         Cmd::GlobalStress(args) => global::global_stress(args),
         Cmd::GlobalMargin(args) => global::global_margin(args),
+        Cmd::GlobalTreasury(args) => global::global_treasury(args),
         Cmd::GlobalFriction(args) => global::global_friction(args),
         Cmd::GlobalDashboard(args) => global::global_dashboard(args),
         Cmd::GlobalAlerts(args) => global::global_alerts(args),

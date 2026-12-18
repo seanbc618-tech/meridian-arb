@@ -2174,3 +2174,88 @@ fn rotate_optimizer_transfer_and_rorm_invariants() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn treasury_conservation_and_funding_invariants() -> Result<()> {
+    use meridian_core::global::{
+        margin::{MarginAllocation, MarginPortfolio},
+        treasury::{plan_treasury, TreasuryConfig},
+    };
+    let mut rng = SplitMix64(SEED + 47);
+    let longs = ["mexc_spot", "coinbase_spot", "gate_perp", "hl_perp"];
+    let shorts = ["lighter", "extended_perp", "hl_hip3_xyz", "okx_perp"];
+    let mut funded_cases = 0;
+    for trial in 0..128 {
+        let allocations: Vec<_> = (0..6 + rng.choice(12))
+            .map(|i| MarginAllocation {
+                canonical_asset: format!("Asset{i}"),
+                long_venue: longs[rng.choice(longs.len() as u64) as usize].into(),
+                short_venue: shorts[rng.choice(shorts.len() as u64) as usize].into(),
+                notional_usd: rng.range(1_000., 300_000.),
+            })
+            .collect();
+        let notional = allocations.iter().map(|a| a.notional_usd).sum();
+        let mut portfolio = MarginPortfolio {
+            capital_usd: notional,
+            allocated_capital_usd: notional,
+            allocations,
+        };
+        let cfg = TreasuryConfig {
+            perp_leverage: rng.range(1.1, 20.),
+            perp_reserve_buffer_pct: rng.range(0., 200.),
+            opportunity_apr_pct: rng.range(0., 20.),
+            min_transfer_usd: if trial % 2 == 0 {
+                0.
+            } else {
+                rng.range(50., 10_000.)
+            },
+        };
+        let cash_limit = if trial % 4 < 2 { 0.06 } else { 0.5 };
+        let balances: BTreeMap<_, _> = longs
+            .into_iter()
+            .chain(shorts)
+            .chain(["binance_spot", "ondo_spot"])
+            .map(|v| (v.to_owned(), rng.range(0., cash_limit * notional)))
+            .collect();
+        let r = plan_treasury(&portfolio, &balances, cfg)?;
+        assert!(!r.orders_submitted);
+        let post: f64 = r.venues.iter().map(|v| v.post_transfer_usd).sum();
+        let current: f64 = r.venues.iter().map(|v| v.current_usd).sum();
+        assert!((current - balances.values().sum::<f64>()).abs() <= 1e-6);
+        assert!((current - post).abs() <= 1e-6);
+        assert_eq!(
+            r.same_quote_transfer_usd + r.cross_quote_transfer_usd,
+            r.total_transfer_usd
+        );
+        let transferred: f64 = r.transfers.iter().map(|t| t.amount_usd).sum();
+        assert!((transferred - r.total_transfer_usd).abs() <= 1e-6);
+        assert!(r.transfers.iter().all(|t| t.amount_usd > 0.
+            && t.amount_usd >= cfg.min_transfer_usd
+            && t.cross_quote == (t.from_quote != t.to_quote)));
+        let unfunded: f64 = r
+            .venues
+            .iter()
+            .map(|v| (v.total_required_usd - v.post_transfer_usd).max(0.))
+            .sum();
+        assert!((unfunded - r.total_unfunded_deficit_usd).abs() <= 1e-6);
+        assert_eq!(r.fully_funded, r.total_unfunded_deficit_usd <= 1e-6);
+        if cfg.min_transfer_usd == 0.
+            && r.total_current_treasury_usd >= r.total_required_with_buffer_usd
+        {
+            funded_cases += 1;
+            assert!(
+                r.fully_funded && r.total_unfunded_deficit_usd <= 1e-6,
+                "trial {trial}"
+            );
+        }
+        for i in (1..portfolio.allocations.len()).rev() {
+            portfolio
+                .allocations
+                .swap(i, rng.choice(i as u64 + 1) as usize);
+        }
+        let shuffled = plan_treasury(&portfolio, &balances, cfg)?;
+        assert_eq!(r.json()?, shuffled.json()?, "trial {trial}");
+    }
+    assert!(funded_cases > 0);
+    Ok(())
+}
