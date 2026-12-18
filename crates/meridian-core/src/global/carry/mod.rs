@@ -5,6 +5,8 @@ mod symbols;
 
 pub(super) use history::backpack_time;
 pub(crate) use history::FundingClient;
+pub(crate) use symbols::venue_fee;
+pub use symbols::{CarryRequest, SUPPORTED_CARRY_VENUES};
 
 use super::model::is_spot_venue;
 use crate::{
@@ -117,54 +119,6 @@ pub struct CarryReport {
     pub return_scope: &'static str,
 }
 
-pub const SUPPORTED_CARRY_VENUES: &[&str] = &[
-    "coinbase_spot",
-    "mexc_spot",
-    "bingx_spot",
-    "woo_perp",
-    "poloniex_spot",
-    "xt_spot",
-    "cryptocom_spot",
-    "cryptocom_perp",
-    "htx_spot",
-    "htx_perp",
-    "bitfinex_spot",
-    "kraken_spot",
-    "ondo_spot",
-    "binance_spot",
-    "okx_spot",
-    "bybit_spot",
-    "gate_spot",
-    "bitget_spot",
-    "kucoin_spot",
-    "ondo_perp",
-    "hl_hip3",
-    "hl_perp",
-    "aster",
-    "binance_perp",
-    "kucoin_perp",
-    "mexc_perp",
-    "bingx_perp",
-    "extended_perp",
-    "kraken_perp",
-    "dydx_perp",
-    "backpack_perp",
-    "bitget_perp",
-    "gate_perp",
-    "lighter",
-    "bybit_perp",
-    "okx_perp",
-    "deribit_perp",
-];
-
-pub(crate) fn venue_fee(venue: &str) -> Result<f64> {
-    super::venues::VENUES
-        .into_iter()
-        .find(|id| id.as_str() == venue && SUPPORTED_CARRY_VENUES.contains(&venue))
-        .map(super::GlobalVenueId::default_taker_fee_bps)
-        .with_context(|| format!("unsupported carry venue {venue:?}"))
-}
-
 fn safe_token(value: &str, extra: &[u8]) -> bool {
     !value.is_empty()
         && value
@@ -182,8 +136,13 @@ impl CarryArchive {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        venue_fee(&self.long_venue)?;
-        venue_fee(&self.short_venue)?;
+        // Cached inputs supply their own fees and settlements. Only downloads require a history adapter.
+        for venue in [&self.long_venue, &self.short_venue] {
+            ensure!(
+                super::venues::VENUES.iter().any(|id| id.as_str() == venue),
+                "unsupported carry venue {venue:?}"
+            );
+        }
         ensure!(
             self.long_venue != self.short_venue,
             "long and short venues must differ"
@@ -386,16 +345,6 @@ pub fn evaluate_carry(input: &CarryArchive, cfg: &CarryEvalConfig) -> Result<Car
         return_scope:
             "Settled funding carry only, excluding price-basis MTM. APR is simple annualization.",
     })
-}
-
-pub struct CarryRequest {
-    pub asset: String,
-    pub long_venue: String,
-    pub short_venue: String,
-    pub hip3_dex: String,
-    pub long_symbol: Option<String>,
-    pub short_symbol: Option<String>,
-    pub days: u32,
 }
 
 /// Choose live public retrieval or offline archive replay.

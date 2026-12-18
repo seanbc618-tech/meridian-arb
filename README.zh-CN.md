@@ -4,7 +4,7 @@
 
 **Meridian** 是一套纯 Rust 实现的只读 **全球多资产套利操作系统**——集跨市场机会发现、小时级盯市（MTM）回测、零前视滚动样本外（Walk-Forward OOS）研究、7×24 多所纸面交易、机构级保证金强平与 L2 容量摩擦建模、实盘 L2 盘口预检于一体，覆盖全球 **42 家加密与 RWA（代币化美股、ETF、大宗商品、外汇）交易场所**。
 
-> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `360/360` 项离线测试全通过。
+> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `376/376` 项离线测试全通过。
 
 ---
 
@@ -61,7 +61,7 @@ flowchart LR
 需要 **Rust 1.88+**（已于 `rustc 1.100.1` 验证）。以下所有命令均在仓库根目录执行。`crates/meridian-cli` 下的 `meridian-cli` 包使用 `crates/meridian-core` 中的核心库，生成可执行文件 `meridian`。
 
 ```bash
-# 1. 离线全量校验（360 项测试，不碰外网、不覆盖冻结归档）
+# 1. 离线全量校验（376 项测试，不碰外网、不覆盖冻结归档）
 cargo test --workspace --locked
 cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
@@ -74,18 +74,23 @@ cargo run -p meridian-cli --locked -- global-scan --verify-top 15 --notional-usd
 
 # 4. 60 天小时级基差 MTM + 已结算资金费矩阵回测（支持加密或 RWA 标的）
 cargo run -p meridian-cli --locked -- global-basis-matrix \
-  --assets BTC,ETH,SOL --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
+  --asset BTC --asset ETH --asset SOL --long-venue binance_perp --short-venue hl_perp \
+  --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
 
 # 5. 离线滚动 Walk-Forward OOS 检验 + Tier A/B/C 机构评分卡
+# 使用上一步返回的 archive_path，替换 run_EXAMPLE。
+archive=/tmp/basis-60d/run_EXAMPLE/global_basis_matrix_archives.json
+cargo run -p meridian-cli --locked -- global-rotate \
+  --archive-file "$archive" --objective rorm-calmar --reports-dir /tmp/rotation --export-csv --json
 cargo run -p meridian-cli --locked -- global-walk-forward \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json \
+  --archive-file "$archive" \
   --train-days 14 --test-days 14 --carry-over --rank-by funding-apr --reports-dir /tmp/wf-60d
 cargo run -p meridian-cli --locked -- global-scorecard \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json --reports-dir /tmp/scorecard-60d
+  --archive-file "$archive" --reports-dir /tmp/scorecard-60d
 
 # 6. 一键实盘闭环总控（评分卡 -> OOS -> 组合 -> 压力测试 -> 相关性 -> 实时 L2 预检 -> 双门禁调仓 -> 六维简报）
 cargo run -p meridian-cli --locked -- global-cycle \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json \
+  --archive-file "$archive" \
   --capital-usd 100000 --max-long-venue-pct 35 --max-short-venue-pct 25 \
   --min-persistence-pct 75 --min-entry-basis-bps 0.0 \
   --min-live-apr-pct 2.0 --min-live-exec-spread-bps -3.0 \
@@ -122,6 +127,7 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-carry` / `global-carry-matrix` / `global-portfolio` | 实时 / 离线 | 历史已结算资金费回测、矩阵排序与分边上限组合配置 |
 | `global-basis-carry` / `global-basis-matrix` / `global-basis-portfolio` | 实时 / 离线 | 小时级价格基差 MTM + 已结算资金费联合回测与组合配置 |
 | `global-walk-forward` | 离线 | 零前视滚动训练/测试样本外检验（含 `--carry-over` 换手费） |
+| `global-rotate` | 离线 | 支持 42 个注册场所的缓存归档。默认比较 24 组调仓周期、训练天数和资金费状态门槛，扣除跨所转账机会成本后按保证金年化收益率与最差单折回撤之比排序 |
 | `global-scorecard` | 离线 | 四维 Tier A / B / C 机构级综合质量评分 |
 | `global-preflight` | 实时 | 按目标仓位精确金额执行实时 L2 盘口交易前预检 |
 | `global-rebalance` | 离线 | 「先减仓后开仓」只读调仓规划器，内置实时 APR、回本与 L2 入场基差门禁 |
@@ -132,8 +138,9 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-regime` | 离线 | 已结算资金费 AR(1) 半衰期、符号翻转率、回本安全比与 Structural/Persistent/Spiky 状态诊断 |
 | `global-desk-brief` | 离线 | 离线汇总评分卡、OOS、压力测试、相关性、实时预检与调仓计划为六维交易台简报 |
 | `global-alerts` | 离线 | 面向自动化监控与 CI 的阈值告警评估器（`ok`/`warn`/`critical`，支持 `--fail-on-critical` 非零退出码） |
-| `global-paper` / `global-paper-report` | 实时 / 离线 | 7×24 全球多所只读纸面交易守护进程（PID 锁、原子断点续跑、双向 L2 VWAP、8% 粘性硬熔断、逐字节 `--replay-snapshots` 回放）与离线诊断简报 |
-| `global-dashboard` | 离线 | 零外部依赖、零 CDN 暗黑交互式单文件 HTML 交易台仪表盘（`global_dashboard.html`），融合 `global-cycle`、`global-paper` 与 `global-friction` 并内嵌 5 张纯 SVG 图表 |
+| `global-notify` | 离线 / Webhook | 读取告警、周期或纸面交易报告，使用 `--dry-run` 预览通用 JSON、Slack 或 Telegram 消息，指定 Webhook 后按严重级别投递 |
+| `global-paper` / `global-paper-report` | 实时 / 离线 | 7×24 全球多所只读纸面交易守护进程（PID 锁、原子断点续跑、双向 L2 VWAP、8% 粘性硬熔断、逐字节 `--replay-snapshots` 回放）与离线诊断简报。`--hot-reload-targets` 每次轮询重新读取目标，校验失败时沿用上次有效目标 |
+| `global-dashboard` | 离线 | 零外部依赖、零 CDN 暗黑交互式单文件 HTML 交易台仪表盘（`global_dashboard.html`），融合 `global-cycle`、`global-paper` 与 `global-friction` 并内嵌 5 张纯 SVG 图表。重复传入 `--compare-paper-dir` 和 `--compare-cycle-dir` 对比多次运行的收益 |
 | `global-cycle` | 实时 / 离线 | 一键执行全套 11 阶段机构交易台闭环（22 份文件，内置 `global-margin` 与 `global_dashboard.html`），支持 `--offline-preflight` 逐字节重放 |
 
 ### 经典 Hyperliquid × OKX 纸面与回放套件（`./paper/run.sh <命令>`）

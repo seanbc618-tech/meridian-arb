@@ -44,6 +44,8 @@ enum Cmd {
     GlobalBasisPortfolio(global::GlobalBasisPortfolioArgs),
     /// Evaluate rolling out-of-sample basis portfolios offline.
     GlobalWalkForward(global::GlobalWalkForwardArgs),
+    /// Rank offline carry-over schedules by net or margin-adjusted OOS results.
+    GlobalRotate(global::GlobalRotateArgs),
     GlobalScorecard(global::GlobalScorecardArgs),
     GlobalRebalance(global::GlobalRebalanceArgs),
     GlobalPreflight(global::GlobalPreflightArgs),
@@ -216,6 +218,7 @@ fn main() -> Result<()> {
         Cmd::GlobalBasisMatrix(args) => global::global_basis_matrix(args),
         Cmd::GlobalBasisPortfolio(args) => global::global_basis_portfolio(args),
         Cmd::GlobalWalkForward(args) => global::global_walk_forward(args),
+        Cmd::GlobalRotate(args) => global::global_rotate(args),
         Cmd::GlobalScorecard(args) => global::global_scorecard(args),
         Cmd::GlobalRebalance(args) => global::global_rebalance(args),
         Cmd::GlobalPreflight(args) => global::global_preflight(args),

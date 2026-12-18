@@ -4,7 +4,7 @@
 
 **Meridian** is a pure-Rust, read-only **global multi-asset arbitrage operating system** — spanning discovery, mark-to-market basis backtesting, zero-lookahead walk-forward OOS research, 7×24 multi-venue paper trading, institutional margin/liquidation & L2 capacity friction modeling, and L2 pre-trade verification across **42 crypto & RWA (tokenized US equities, ETFs, commodities, FX) venues worldwide**.
 
-> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `360/360` offline workspace tests passing.
+> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `376/376` offline workspace tests passing.
 
 ---
 
@@ -61,7 +61,7 @@ Deep engineering notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and 
 Requires **Rust 1.88+** (verified on `rustc 1.100.1`). Run all commands from the repository root. The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary and uses the library in `crates/meridian-core`.
 
 ```bash
-# 1. Offline verification (360 tests, zero network, frozen archives untouched)
+# 1. Offline verification (376 tests, zero network, frozen archives untouched)
 cargo test --workspace --locked
 cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
@@ -74,18 +74,23 @@ cargo run -p meridian-cli --locked -- global-scan --verify-top 15 --notional-usd
 
 # 4. 60-day hourly MTM + settled funding matrix across crypto or RWA assets
 cargo run -p meridian-cli --locked -- global-basis-matrix \
-  --assets BTC,ETH,SOL --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
+  --asset BTC --asset ETH --asset SOL --long-venue binance_perp --short-venue hl_perp \
+  --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
 
 # 5. Offline walk-forward OOS + Tier A/B/C institutional scorecard
+# Use the archive_path printed in step 4 in place of this example.
+archive=/tmp/basis-60d/run_EXAMPLE/global_basis_matrix_archives.json
+cargo run -p meridian-cli --locked -- global-rotate \
+  --archive-file "$archive" --objective rorm-calmar --reports-dir /tmp/rotation --export-csv --json
 cargo run -p meridian-cli --locked -- global-walk-forward \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json \
+  --archive-file "$archive" \
   --train-days 14 --test-days 14 --carry-over --rank-by funding-apr --reports-dir /tmp/wf-60d
 cargo run -p meridian-cli --locked -- global-scorecard \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json --reports-dir /tmp/scorecard-60d
+  --archive-file "$archive" --reports-dir /tmp/scorecard-60d
 
 # 6. One-command closed-loop desk cycle (Scorecard -> OOS -> Portfolio -> Stress -> Correlation -> Live L2 Preflight -> Gated Rebalance -> 6-Pillar Desk Brief)
 cargo run -p meridian-cli --locked -- global-cycle \
-  --archive-file /tmp/basis-60d/global_basis_matrix.json \
+  --archive-file "$archive" \
   --capital-usd 100000 --max-long-venue-pct 35 --max-short-venue-pct 25 \
   --min-persistence-pct 75 --min-entry-basis-bps 0.0 \
   --min-live-apr-pct 2.0 --min-live-exec-spread-bps -3.0 \
@@ -122,6 +127,7 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-carry` / `global-carry-matrix` / `global-portfolio` | Live / Offline | Settled historical funding-carry backtest, matrix scan & split-cap portfolio |
 | `global-basis-carry` / `global-basis-matrix` / `global-basis-portfolio` | Live / Offline | Unit-matched hourly price basis MTM + settled funding backtest & allocator |
 | `global-walk-forward` | Offline | Zero-lookahead rolling train/test OOS evaluation with `--carry-over` turnover fees |
+| `global-rotate` | Offline | Compare 24 default cadence, training and regime combinations on cached archives from 42 registered venues. Rank by annualized return on required margin after transfer drag divided by worst fold drawdown |
 | `global-scorecard` | Offline | 4-pillar Tier A / B / C institutional quality ranking |
 | `global-preflight` | Live | Exact-notional L2 pre-trade verifier for target portfolio pairs |
 | `global-rebalance` | Offline | Risk-reducing-first read-only rebalance planner with live APR, breakeven & L2 entry-basis gates |
@@ -132,8 +138,9 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-regime` | Offline | Settled funding AR(1) mean-reversion half-life, sign-flip rate, breakeven safety ratio & Structural/Persistent/Spiky classification |
 | `global-desk-brief` | Offline | Synthesize Scorecard, Walk-Forward, Stress, Correlation, Preflight & Rebalance into a 6-pillar executive tearsheet |
 | `global-alerts` | Offline | Machine-readable threshold monitoring (`ok`/`warn`/`critical`, optional `--fail-on-critical` CI exit code) over cycle or pillar JSON reports |
-| `global-paper` / `global-paper-report` | Live / Offline | 7×24 multi-venue read-only paper-trading daemon (PID lock, atomic resume, L2 entry/exit VWAP, sticky 8% hard circuit, bit-identical `--replay-snapshots`) & offline diagnostic tearsheet |
-| `global-dashboard` | Offline | Zero-dependency, zero-CDN dark-mode single-file interactive HTML trading desk (`global_dashboard.html`) combining `global-cycle`, `global-paper`, and `global-friction` with 5 pure-SVG charts |
+| `global-notify` | Offline / Webhook | Preview saved alert, cycle or paper reports with `--dry-run` or send generic, Slack or Telegram payloads above a severity threshold |
+| `global-paper` / `global-paper-report` | Live / Offline | 7×24 multi-venue read-only paper-trading daemon (PID lock, atomic resume, L2 entry/exit VWAP, sticky 8% hard circuit, bit-identical `--replay-snapshots`) & offline diagnostic tearsheet. `--hot-reload-targets` rereads live targets each poll and keeps the last valid set on error |
+| `global-dashboard` | Offline | Zero-dependency, zero-CDN dark-mode single-file interactive HTML trading desk (`global_dashboard.html`) combining `global-cycle`, `global-paper`, and `global-friction` with 5 pure-SVG charts. Repeat `--compare-paper-dir` and `--compare-cycle-dir` to compare returns across runs |
 | `global-cycle` | Live / Offline | One-command 11-stage institutional desk cycle (22 files, including `global-margin` & `global_dashboard.html`) with byte-identical `--offline-preflight` replay |
 
 ### Legacy Hyperliquid × OKX Paper & Replay Suite (`./paper/run.sh <cmd>`)

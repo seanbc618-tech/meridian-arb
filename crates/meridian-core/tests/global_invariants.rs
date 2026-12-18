@@ -2075,3 +2075,102 @@ fn friction_impact_and_transfer_invariants() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn rotate_optimizer_transfer_and_rorm_invariants() -> Result<()> {
+    use meridian_core::{
+        global::{
+            basis_carry::{BasisCarryArchive, CandlePoint},
+            carry::{CarryArchive, FundingPoint},
+            rotate::{evaluate_rotation_grid, RotateConfig},
+        },
+        timeutil::{DAY_MS, HOUR_MS},
+    };
+    let mut rng = SplitMix64(SEED + 1024);
+    for _ in 0..32 {
+        let mut archives = Vec::new();
+        for (asset, long, short) in [
+            ("BTC", "binance_spot", "hl_perp"),
+            ("NVDA", "hl_hip3", "ondo_perp"),
+            ("XAU", "ostium", "hl_hip3"),
+            ("EURUSD", "hl_hip3", "ostium"),
+        ] {
+            let marks: Vec<_> = (0..96)
+                .map(|h| CandlePoint {
+                    ts_ms: h * HOUR_MS,
+                    close: rng.range(90., 110.),
+                })
+                .collect();
+            let funding = (0..4)
+                .map(|d| FundingPoint {
+                    ts_ms: d * DAY_MS + HOUR_MS,
+                    rate: rng.range(-0.001, 0.006),
+                })
+                .collect();
+            archives.push(BasisCarryArchive {
+                carry: CarryArchive {
+                    canonical_asset: asset.into(),
+                    long_venue: long.into(),
+                    short_venue: short.into(),
+                    long_symbol: asset.into(),
+                    short_symbol: asset.into(),
+                    start_ms: 0,
+                    end_ms: 4 * DAY_MS,
+                    days: 4,
+                    long_taker_bps: 0.,
+                    short_taker_bps: 0.,
+                    long_funding: vec![],
+                    short_funding: funding,
+                },
+                short_candles: marks
+                    .iter()
+                    .map(|p| CandlePoint {
+                        ts_ms: p.ts_ms,
+                        close: p.close * rng.range(0.9999, 1.0001),
+                    })
+                    .collect(),
+                long_candles: marks,
+            });
+        }
+        let mut cfg = RotateConfig {
+            cadence_days: vec![1, 2],
+            train_days: vec![1, 2],
+            regime_grid: vec![None],
+            opportunity_apr_pct: rng.range(0., 20.),
+            perp_leverage: rng.range(1.1, 10.),
+            ..Default::default()
+        };
+        cfg.portfolio.max_pairs = 1 + rng.choice(4) as usize;
+        cfg.portfolio.capital_usd = rng.range(20_000., 300_000.);
+        let report = evaluate_rotation_grid(&archives, &cfg)?;
+        assert!(!report.orders_submitted);
+        assert_eq!(report.schedules.len(), 4);
+        for row in &report.schedules {
+            assert!(row.total_transfer_drag_usd >= 0.);
+            assert!(row.net_oos_after_transfer_usd <= row.raw_oos_net_usd + 1e-9);
+            assert_eq!(
+                row.raw_oos_net_usd - row.total_transfer_drag_usd,
+                row.net_oos_after_transfer_usd
+            );
+            assert!(row.peak_required_margin_usd + 1e-9 >= row.avg_required_margin_usd);
+            assert_eq!(
+                row.return_on_margin_apr_pct,
+                (row.avg_required_margin_usd > 0.).then(|| row.net_oos_after_transfer_usd
+                    / row.avg_required_margin_usd
+                    * (365. / row.oos_span_days)
+                    * 100.)
+            );
+        }
+        for i in (1..archives.len()).rev() {
+            archives.swap(i, rng.choice(i as u64 + 1) as usize);
+        }
+        assert_eq!(
+            report.json()?,
+            evaluate_rotation_grid(&archives, &cfg)?.json()?
+        );
+        archives[0].carry.canonical_asset = "SKHYNIX".into();
+        assert!(evaluate_rotation_grid(&archives, &cfg)
+            .is_err_and(|e| e.to_string().contains("blacklisted")));
+    }
+    Ok(())
+}

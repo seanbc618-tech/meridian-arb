@@ -317,11 +317,8 @@ pub fn run_walk_forward_eval(
     for a in archives {
         ensure_not_banned(a, None)?;
         a.carry.validate()?;
-        let k = key(a);
-        ensure!(
-            indexed.insert(k, a).is_none(),
-            "duplicate basis walk-forward pair"
-        );
+        let duplicate = indexed.insert(key(a), a).is_some();
+        ensure!(!duplicate, "duplicate basis walk-forward pair");
         // Only timestamps define scheduling. Price and funding values never enter training outside its slice.
         let long = candles(&a.long_candles, a.carry.start_ms, a.carry.end_ms)?;
         let short = candles(&a.short_candles, a.carry.start_ms, a.carry.end_ms)?;
@@ -344,10 +341,7 @@ pub fn run_walk_forward_eval(
     let train = i64::from(cfg.train_days) * DAY_MS;
     let test = i64::from(cfg.test_days) * DAY_MS;
     let step = i64::from(cfg.step_days) * DAY_MS;
-    ensure!(
-        train + test <= end - start,
-        "common UTC span is shorter than train-days + test-days"
-    );
+    ensure!(train + test <= end - start, super::InsufficientSpan);
     let mut folds = Vec::new();
     let mut cursor = start;
     let mut turnover = Turnover::default();

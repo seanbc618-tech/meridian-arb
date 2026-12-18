@@ -3331,3 +3331,104 @@ fn global_paper_rejects_replay_hot_reload() {
     );
     assert!(!invalid.exists());
 }
+
+#[test]
+fn global_rotate_offline_grid_and_prevalidation() {
+    let temp = Temp::new();
+    let closes: Vec<_> = (0..72)
+        .map(|h| serde_json::json!({"ts_ms":h*3_600_000_i64,"close":100}))
+        .collect();
+    let pair = |asset: &str| {
+        serde_json::json!({
+            "carry":{"canonical_asset":asset,"long_venue":"hl_perp","short_venue":"binance_perp",
+              "long_symbol":asset,"short_symbol":asset,"start_ms":0,"end_ms":259200000,
+              "days":3,"long_taker_bps":0,"short_taker_bps":0,"long_funding":[],
+              "short_funding":[{"ts_ms":3600000,"rate":0.005},{"ts_ms":90000000,"rate":0.004},{"ts_ms":176400000,"rate":0.003}]},
+            "long_candles":closes,"short_candles":closes
+        })
+    };
+    let matrix = temp.write(
+        "global_basis_matrix_archives.json",
+        &serde_json::json!({"archives":[pair("BTC")]}).to_string(),
+    );
+    let standalone = temp.write("eth.json", &pair("ETH").to_string());
+    let reports = temp.0.join("reports");
+    let out = run(cli()
+        .args(["global-rotate", "--archive-file"])
+        .arg(&matrix)
+        .arg("--archive-file")
+        .arg(&standalone)
+        .args([
+            "--cadence-days",
+            "2,1,7,1",
+            "--train-days",
+            "1",
+            "--regime-grid",
+            "all,spiky",
+            "--json",
+            "--export-csv",
+            "--reports-dir",
+        ])
+        .arg(&reports));
+    success(&out);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["orders_submitted"], false);
+    assert_eq!(doc["config"]["portfolio"]["rank_by"], "funding-apr");
+    assert_eq!(doc["config"]["objective"], "rorm-calmar");
+    assert_eq!(doc["schedules"].as_array().unwrap().len(), 4);
+    assert_eq!(doc["skipped_schedules"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["best_schedule"], doc["schedules"][0]);
+    assert!(
+        doc["best_schedule"]["total_transfer_drag_usd"]
+            .as_f64()
+            .unwrap()
+            > 0.
+    );
+    let dir = Path::new(doc["report_dir"].as_str().unwrap());
+    assert_eq!(dir.parent().unwrap(), reports.canonicalize().unwrap());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("global_rotate.json")).unwrap()).unwrap();
+    assert_eq!(saved, doc);
+    assert!(fs::read_to_string(dir.join("global_rotate.md"))
+        .unwrap()
+        .contains("Skipped schedules"));
+    assert_eq!(
+        fs::read_to_string(dir.join("global_rotate.csv"))
+            .unwrap()
+            .lines()
+            .count(),
+        5
+    );
+
+    let rejected = temp.0.join("rejected");
+    let mut invalid = pair("SOL");
+    invalid["carry"]["short_funding"] = serde_json::json!([
+        {"ts_ms":176400000,"rate":0.001},{"ts_ms":176400000,"rate":0.002}
+    ]);
+    let malformed = temp.write("bad.json", &invalid.to_string());
+    refusal(
+        &run(cli()
+            .args(["global-rotate", "--archive-file"])
+            .arg(&malformed)
+            .args(["--train-days", "1", "--cadence-days", "1", "--reports-dir"])
+            .arg(&rejected)),
+        "conflicting funding rates",
+    );
+    assert!(!rejected.exists());
+    for (flag, value, error) in [
+        ("--cadence-days", "0", "cadence-days"),
+        ("--perp-leverage", "1", "perp-leverage"),
+        ("--train-days", "10", "insufficient common UTC span"),
+        ("--max-per-asset-pct", "101", "max-per-asset-pct"),
+    ] {
+        refusal(
+            &run(cli()
+                .args(["global-rotate", "--archive-file"])
+                .arg(&matrix)
+                .args([flag, value, "--reports-dir"])
+                .arg(&rejected)),
+            error,
+        );
+        assert!(!rejected.exists());
+    }
+}

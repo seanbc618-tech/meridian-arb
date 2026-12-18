@@ -22,6 +22,7 @@ pub mod rebalance;
 pub mod regime;
 pub mod report;
 pub mod risk;
+pub mod rotate;
 pub mod scan;
 pub mod scorecard;
 pub mod scoring;

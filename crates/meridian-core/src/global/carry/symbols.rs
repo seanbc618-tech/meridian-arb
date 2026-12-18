@@ -1,8 +1,66 @@
 //! Historical venue symbols and request preparation.
 
-use super::{safe_token, venue_fee, CarryArchive, CarryRequest};
+use super::{safe_token, CarryArchive};
 use crate::{timeutil::DAY_MS, Config};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
+
+pub const SUPPORTED_CARRY_VENUES: &[&str] = &[
+    "coinbase_spot",
+    "mexc_spot",
+    "bingx_spot",
+    "woo_perp",
+    "poloniex_spot",
+    "xt_spot",
+    "cryptocom_spot",
+    "cryptocom_perp",
+    "htx_spot",
+    "htx_perp",
+    "bitfinex_spot",
+    "kraken_spot",
+    "ondo_spot",
+    "binance_spot",
+    "okx_spot",
+    "bybit_spot",
+    "gate_spot",
+    "bitget_spot",
+    "kucoin_spot",
+    "ondo_perp",
+    "hl_hip3",
+    "hl_perp",
+    "aster",
+    "binance_perp",
+    "kucoin_perp",
+    "mexc_perp",
+    "bingx_perp",
+    "extended_perp",
+    "kraken_perp",
+    "dydx_perp",
+    "backpack_perp",
+    "bitget_perp",
+    "gate_perp",
+    "lighter",
+    "bybit_perp",
+    "okx_perp",
+    "deribit_perp",
+];
+
+pub(crate) fn venue_fee(venue: &str) -> Result<f64> {
+    crate::global::venues::VENUES
+        .into_iter()
+        .find(|id| id.as_str() == venue && SUPPORTED_CARRY_VENUES.contains(&venue))
+        .map(crate::global::GlobalVenueId::default_taker_fee_bps)
+        .with_context(|| format!("unsupported carry venue {venue:?}"))
+}
+
+pub struct CarryRequest {
+    pub asset: String,
+    pub long_venue: String,
+    pub short_venue: String,
+    pub hip3_dex: String,
+    pub long_symbol: Option<String>,
+    pub short_symbol: Option<String>,
+    pub days: u32,
+}
 
 impl CarryRequest {
     pub(crate) fn prepare(&self, cfg: &Config, end_ms: i64) -> Result<CarryArchive> {

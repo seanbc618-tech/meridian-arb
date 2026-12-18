@@ -2,7 +2,7 @@
 
 The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary using the library in `crates/meridian-core`. From the repository root, run `cargo run -p meridian-cli --locked -- <command>` or `./paper/run.sh <command>`. Examples starting with `meridian` assume the binary is on your `PATH`.
 
-All commands support `-h, --help`. Use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`.
+All commands support `-h, --help`. Use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`. The full offline suite contains 376 tests.
 
 Where supported, `--reports-dir <DIR>` specifies the parent for a fresh `run_*` output directory. Its default is `paper/reports/rust`. `doctor`, `snapshots-inspect`, `archive-inspect`, `stress-l2`, and `global-scan` write only to stdout by default. Switches default to off. A missing `--strategy <NAME>` uses the configured strategy (`hl_okx_basis` in the checked-in configuration). All examples that write files use an isolated temporary directory.
 
@@ -316,6 +316,50 @@ notional. Basis marks and funding attribution still use each fold's own
 hourly slice. This option changes costs and does not stitch a continuous
 position price series across fold boundaries.
 
+## `global-rotate`
+
+Compare rotation schedules offline on one or more `--archive-file <PATH>`
+inputs. Supply a saved `global_basis_matrix_archives.json` bundle or a single
+basis-carry archive per flag. Cached inputs can cover all 42 registered venues,
+including crypto spot and perpetuals, equities, commodities and FX.
+
+```sh
+meridian global-rotate --archive-file /tmp/matrix/run_EXAMPLE/global_basis_matrix_archives.json \
+  --cadence-days 3,7,14 --train-days 7,14 --regime-grid all,spiky,mean-reverting,persistent \
+  --objective rorm-calmar --json --reports-dir /tmp/rotation --export-csv
+```
+
+The example uses the default 24 schedules. Day lists must contain positive
+integers and are sorted and deduplicated. Each cadence sets both the test
+window and step. `all` disables the minimum regime filter. The other entries
+set training-only minimums, with `structural` also available. Carry-over is
+always on. `--min-entry-basis-bps` delays only new size until a qualifying close.
+
+The portfolio flags match `global-basis-portfolio` for capital, slippage,
+pair count, allocation caps, quality filters, correlation, quote mismatch and
+weighting. Use `--regime-grid` in place of `--min-regime`. Training pairs
+default to `--rank-by funding-apr`. Schedule ranking uses `--objective` with
+`rorm-calmar` (default), `rorm-apr`, `net-apr` or `calmar`.
+
+- `--opportunity-apr-pct` defaults to 6 and must be finite and nonnegative.
+  Each changed pair costs absolute notional change × transfer hours / 8760 ×
+  opportunity APR / 100, including initial entries and subsequent exits.
+- `--perp-leverage` defaults to 3 and accepts values in (1, 20].
+  `--min-liq-distance-pct` defaults to 25 and accepts values in (0, 100).
+  The buffer flag reports breaches without excluding schedules.
+- Net APR uses full capital. RoRM APR uses mean required margin across all
+  folds. Both annualize after transfer costs over scheduled OOS days.
+  Calmar divides the respective APR by the worst fold drawdown in percent.
+  Undefined ratios sort last. Ties favor higher net dollars, then shorter
+  cadence, shorter training and ascending regime order.
+
+Markdown goes to stdout by default. `--json` prints the report including
+`best_schedule`, ranked `schedules` and `skipped_schedules`. Only insufficient
+common history skips a schedule. If none fit, the command fails before writing.
+`--reports-dir` creates a fresh `run_*` containing `global_rotate.json` and
+`global_rotate.md`. `--export-csv` requires that directory flag and adds
+`global_rotate.csv` with one row per ranked schedule. No orders are submitted.
+
 ### `global-scorecard`
 
 Replay one or more basis matrix bundles with repeatable `--archive-file <PATH>`.
@@ -538,7 +582,7 @@ array clears all targets. Unreadable files, partial JSON, duplicate routes,
 blacklisted assets and spot shorts leave the previous targets active and add
 `hot_reload_targets_failed:` plus the cause to the poll's `preflight_errors`.
 
-### Read-only notifications
+### `global-notify` delivery and offline previews
 
 ```sh
 meridian global-notify --input global_alerts.json --format slack --dry-run --json
@@ -588,7 +632,7 @@ meridian global-friction --live-targets <TARGETS_JSON> --max-impact-bps 10 --hol
 drag (`--rebalance-file`) with live non-linear L2 order-book VWAP capacity
 ladders across `$1k → $250k` (`--live-targets`, public books only, zero orders).
 
-### Zero-dependency interactive HTML dashboard
+### `global-dashboard` and multi-run comparison
 
 ```sh
 meridian global-dashboard --cycle-dir <CYCLE_RUN_DIR> --reports-dir /tmp/global-dashboard

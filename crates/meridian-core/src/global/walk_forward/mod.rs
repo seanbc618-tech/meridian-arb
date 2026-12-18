@@ -14,6 +14,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Only this failure can be skipped when comparing multiple horizons.
+#[derive(Debug)]
+pub(super) struct InsufficientSpan;
+
+impl std::fmt::Display for InsufficientSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("common UTC span is shorter than train-days + test-days")
+    }
+}
+
+impl std::error::Error for InsufficientSpan {}
+
 #[derive(Clone, Serialize)]
 pub struct WalkForwardConfig {
     pub train_days: u32,

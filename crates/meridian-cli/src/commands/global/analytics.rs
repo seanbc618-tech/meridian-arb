@@ -1,11 +1,14 @@
 use super::MinRegime;
 use anyhow::Result;
-use meridian_core::config::load_config;
+use meridian_core::{
+    config::load_config,
+    global::{basis_portfolio::BasisPortfolioConfig, rotate::RotateObjective},
+};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
-pub(crate) struct GlobalBasisPortfolioArgs {
-    #[arg(long, required = true)]
+struct PortfolioArgs {
+    #[arg(long, required = true, value_name = "PATH")]
     archive_file: Vec<PathBuf>,
     #[arg(long, default_value_t = 100_000.0, allow_negative_numbers = true)]
     capital_usd: f64,
@@ -31,23 +34,19 @@ pub(crate) struct GlobalBasisPortfolioArgs {
     max_pair_corr: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
     max_quote_mismatch_pct: Option<f64>,
-    #[arg(long, value_enum)]
-    min_regime: Option<MinRegime>,
     #[arg(long, value_parser=["greedy","inv-vol"], default_value="greedy")]
     weight_mode: String,
     #[arg(long, allow_negative_numbers = true)]
     max_per_pair_pct: Option<f64>,
-    #[arg(long,default_value="apr",value_parser=["apr","calmar","funding-apr"])]
-    rank_by: String,
     #[arg(long)]
     reports_dir: Option<PathBuf>,
     #[arg(long, requires = "reports_dir")]
     export_csv: bool,
 }
 
-impl GlobalBasisPortfolioArgs {
-    fn options(&self) -> meridian_core::global::basis_portfolio::BasisPortfolioConfig {
-        use meridian_core::global::basis_portfolio::{BasisPortfolioConfig, RankBy, WeightMode};
+impl PortfolioArgs {
+    fn options(&self, rank_by: &str, min_regime: Option<MinRegime>) -> BasisPortfolioConfig {
+        use meridian_core::global::basis_portfolio::{RankBy, WeightMode};
         BasisPortfolioConfig {
             capital_usd: self.capital_usd,
             extra_slip_bps: self.extra_slip_bps,
@@ -61,14 +60,14 @@ impl GlobalBasisPortfolioArgs {
             min_persistence_pct: self.min_persistence_pct,
             max_pair_corr: self.max_pair_corr,
             max_quote_mismatch_pct: self.max_quote_mismatch_pct,
-            min_regime: self.min_regime.map(Into::into),
+            min_regime: min_regime.map(Into::into),
             weight_mode: if self.weight_mode == "inv-vol" {
                 WeightMode::InvVol
             } else {
                 WeightMode::Greedy
             },
             max_per_pair_pct: self.max_per_pair_pct,
-            rank_by: match self.rank_by.as_str() {
+            rank_by: match rank_by {
                 "calmar" => RankBy::Calmar,
                 "funding-apr" => RankBy::FundingApr,
                 _ => RankBy::Apr,
@@ -78,14 +77,30 @@ impl GlobalBasisPortfolioArgs {
     }
 }
 
+#[derive(clap::Args)]
+pub(crate) struct GlobalBasisPortfolioArgs {
+    #[command(flatten)]
+    common: PortfolioArgs,
+    #[arg(long, value_enum)]
+    min_regime: Option<MinRegime>,
+    #[arg(long,default_value="apr",value_parser=["apr","calmar","funding-apr"])]
+    rank_by: String,
+}
+
+impl GlobalBasisPortfolioArgs {
+    fn options(&self) -> BasisPortfolioConfig {
+        self.common.options(&self.rank_by, self.min_regime)
+    }
+}
+
 pub(crate) fn global_basis_portfolio(args: GlobalBasisPortfolioArgs) -> Result<i32> {
     use meridian_core::global::basis_portfolio::run_basis_portfolio;
     let options = args.options();
     let report = run_basis_portfolio(
         &load_config(None)?,
-        &args.archive_file,
+        &args.common.archive_file,
         &options,
-        args.reports_dir.as_deref(),
+        args.common.reports_dir.as_deref(),
     )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(0)
@@ -119,11 +134,74 @@ pub(crate) fn global_walk_forward(args: GlobalWalkForwardArgs) -> Result<i32> {
     };
     let report = run_walk_forward(
         &load_config(None)?,
-        &args.portfolio.archive_file,
+        &args.portfolio.common.archive_file,
         &options,
-        args.portfolio.reports_dir.as_deref(),
+        args.portfolio.common.reports_dir.as_deref(),
     )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(0)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalRotateArgs {
+    #[command(flatten)]
+    portfolio: PortfolioArgs,
+    #[arg(long, default_value = "funding-apr", value_parser = ["apr", "calmar", "funding-apr"])]
+    rank_by: String,
+    #[arg(long, default_value = "3,7,14", value_name = "CSV")]
+    cadence_days: String,
+    #[arg(long, default_value = "7,14", value_name = "CSV")]
+    train_days: String,
+    #[arg(
+        long,
+        default_value = "all,spiky,mean-reverting,persistent",
+        value_name = "CSV"
+    )]
+    regime_grid: String,
+    #[arg(long, default_value_t = 3., allow_negative_numbers = true)]
+    perp_leverage: f64,
+    #[arg(long, default_value_t = 25., allow_negative_numbers = true)]
+    min_liq_distance_pct: f64,
+    #[arg(long, default_value_t = 6., allow_negative_numbers = true)]
+    opportunity_apr_pct: f64,
+    #[arg(
+        long,
+        default_value = "rorm-calmar",
+        value_name = "rorm-calmar|rorm-apr|net-apr|calmar"
+    )]
+    objective: RotateObjective,
+    #[arg(long, allow_negative_numbers = true)]
+    min_entry_basis_bps: Option<f64>,
+    #[arg(long)]
+    json: bool,
+}
+
+pub(crate) fn global_rotate(args: GlobalRotateArgs) -> Result<i32> {
+    use meridian_core::global::rotate::{parse_days, parse_regime_grid, run_rotate, RotateConfig};
+    let cfg = RotateConfig {
+        cadence_days: parse_days(&args.cadence_days, "cadence-days")?,
+        train_days: parse_days(&args.train_days, "train-days")?,
+        regime_grid: parse_regime_grid(&args.regime_grid)?,
+        perp_leverage: args.perp_leverage,
+        min_liquidation_distance_pct: args.min_liq_distance_pct,
+        opportunity_apr_pct: args.opportunity_apr_pct,
+        objective: args.objective,
+        portfolio: args.portfolio.options(&args.rank_by, None),
+        min_entry_basis_bps: args.min_entry_basis_bps,
+        export_csv: args.portfolio.export_csv,
+    };
+    let report = run_rotate(
+        &load_config(None)?,
+        &args.portfolio.archive_file,
+        &cfg,
+        args.portfolio.reports_dir.as_deref(),
+    )?;
+    let output = if args.json {
+        report.json()?
+    } else {
+        report.markdown()?
+    };
+    println!("{output}");
     Ok(0)
 }
 

@@ -1,6 +1,6 @@
 # Meridian (`meridian-arb`) — Rust Architecture
 
-The `meridian_core` library in `crates/meridian-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/meridian-cli` builds the `meridian` binary and owns argument parsing and output-path validation. From the repository root, `cargo run -p meridian-cli --locked -- global-doctor` and `./paper/run.sh global-doctor` run the same offline checks. The wrapper uses the workspace’s only binary, `meridian`. Its `test` shortcut runs the locked workspace test suite.
+The `meridian_core` library in `crates/meridian-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/meridian-cli` builds the `meridian` binary and owns argument parsing and output-path validation. From the repository root, `cargo run -p meridian-cli --locked -- global-doctor` and `./paper/run.sh global-doctor` run the same offline checks. The wrapper uses the workspace’s only binary, `meridian`. Its `test` shortcut runs the locked workspace test suite (376 offline tests).
 
 ## Paper runtime
 
@@ -294,8 +294,32 @@ quote. Unrecognized venues with positive notional fail closed. Quote exposure
 models quote denominations and does not infer exchange margin collateral.
 
 The pure alert evaluator checks metrics from existing offline reports. The
-cycle has ten report stages (including `global-margin`), producing 21 files
+cycle has 11 report stages (including `global-margin` and the dashboard), producing 22 files
 including the manifest for a full run with allocations and walk-forward enabled.
+
+### Offline rotation optimization
+
+`global-rotate` loads matrix bundles and standalone basis archives through
+`basis_portfolio::load_basis_archives`. Cached inputs provide prices, fees and
+funding, so archive validation accepts all 42 registered venue IDs. Public
+download support remains limited to 37 funding and 34 historical basis venues.
+
+`global/rotate/engine.rs` has no I/O. Each grid cell calls
+`walk_forward::run_walk_forward_eval` with carry-over enabled and equal test
+and step lengths. Each training slice determines its own allocations and regime
+filter. The entry gate affects only additions during the test fold. A typed
+`InsufficientSpan` skips one cell. Other errors and an entirely skipped grid
+stop the run before `run_rotate` creates a report directory.
+
+At each boundary the engine compares executed notionals by asset and ordered
+venue pair, starting flat. It applies `friction::transfer::pair_transfer_hours`
+to absolute changes including exits. Walk-forward already accounts for terminal
+trading fees. There is no extra transfer after the final test fold.
+`margin::evaluate_margin` computes collateral and liquidation buffers per fold.
+RoRM annualizes net OOS dollars after transfer costs against mean required
+margin, including zero-exposure folds. Both Calmar scores use the worst fold
+drawdown in percent. Schedule ranking happens after replay, so assessing the
+winner on independent data requires a separate holdout.
 
 ### Asymmetric margin & liquidation tiers
 
@@ -363,14 +387,14 @@ discards a partial final snapshot row, and regenerates the derived events
 and checkpoint. Offline replay and the completed-run tearsheet use the
 same engine without a market-data client.
 
-With `--hot-reload-targets`, each live poll reloads the complete file and
+With `global-paper --hot-reload-targets`, each live poll reloads the complete file and
 validates the proposed routes together with open positions before fetching
 quotes. A failed read, parse or validation keeps the last accepted set and
 appends `hot_reload_targets_failed:` with the cause to that snapshot's
 `preflight_errors`. The journal records the effective targets so replay never
 consults the changing file. Initial and resumed startup still require valid input.
 
-### Read-only notifications
+### Read-only notifications with `global-notify`
 
 `global/notify/format.rs` converts saved alert, cycle and paper summaries to a
 `NotifyEvent` and renders generic JSON, Slack blocks or Telegram text without
@@ -388,7 +412,7 @@ host and a redaction marker. Notifications have no order submission path.
 venues (1× cash collateral on spot venues vs tiered initial/maintenance margin
 on crypto and RWA perpetuals), exact long and short liquidation distances, and
 ±20/35/50% directional rally/crash top-up shock tables. `global-cycle` invokes
-`global/margin/` automatically after portfolio allocation, producing 21
+`global/margin/` automatically after portfolio allocation, producing 22
 deterministic files per run.
 
 `global/friction/` decouples pure zero-IO impact/capacity modeling
@@ -409,8 +433,8 @@ safety gauges, and client-side tab/filter/sort interactivity. Every `global-cycl
 run now emits `global_dashboard.html` automatically (11 stages / 22 byte-identical
 files).
 
-When comparison directories are supplied, `comparison.rs` projects primary
-and additional report data into rows for a sortable table and signed SVG bars.
+With `global-dashboard --compare-paper-dir` or `--compare-cycle-dir` (both repeatable),
+`comparison.rs` projects primary and additional report data into rows for a sortable table and signed SVG bars.
 Paper returns cover the entire run. Cycle percentages use walk-forward OOS
 return and worst fold drawdown, converting basis points to percent. Missing
 walk-forward metrics stay null. Rendering uses stable input order and escaped
