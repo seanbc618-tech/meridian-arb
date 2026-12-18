@@ -52,6 +52,8 @@ enum Cmd {
     GlobalDoctor(global::GlobalDoctorArgs),
     GlobalPaper(global::GlobalPaperArgs),
     GlobalPaperReport(global::GlobalPaperReportArgs),
+    /// Calibrate research and paper thresholds from recorded global-paper polls offline.
+    GlobalCalibrate(global::GlobalCalibrateArgs),
     GlobalDeskBrief(global::GlobalDeskBriefArgs),
     GlobalStress(global::GlobalStressArgs),
     GlobalMargin(global::GlobalMarginArgs),
@@ -227,6 +229,7 @@ fn main() -> Result<()> {
         Cmd::GlobalDoctor(args) => global::global_doctor(args),
         Cmd::GlobalPaper(args) => global::global_paper(args),
         Cmd::GlobalPaperReport(args) => global::global_paper_report(args),
+        Cmd::GlobalCalibrate(args) => global::global_calibrate(args),
         Cmd::GlobalDeskBrief(args) => global::global_desk_brief(args),
         Cmd::GlobalStress(args) => global::global_stress(args),
         Cmd::GlobalMargin(args) => global::global_margin(args),

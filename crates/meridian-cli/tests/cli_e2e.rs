@@ -3502,3 +3502,66 @@ fn global_treasury_offline_and_prevalidation() {
     );
     assert!(!bad.exists());
 }
+
+#[test]
+fn global_calibrate_offline_and_prevalidation() {
+    let temp = Temp::new();
+    let first = temp.0.join("first");
+    fs::create_dir(&first).unwrap();
+    let row = serde_json::json!({
+        "schema_version":1, "ts_ms":100, "poll_index":1, "orders_submitted":false,
+        "targets":[], "preflight_errors":[],
+        "observations":[{"canonical_asset":"BTC","long_venue":"binance_spot","short_venue":"hl_perp",
+            "ready":true,"l2_verified":true,"long_entry_vwap":100.1,"long_exit_vwap":100.,
+            "short_entry_vwap":100.,"short_exit_vwap":100.05,"live_exec_spread_bps":-1.,
+            "live_funding_apr_pct":-2., "warnings":[], "issues":[]}]
+    });
+    fs::write(first.join("snapshots.jsonl"), format!("{row}\n")).unwrap();
+    let mut other = row.clone();
+    other["preflight_errors"] = serde_json::json!(["a", "b"]);
+    let second = temp.write("snapshots.jsonl", &format!("{other}\n"));
+    let command = || {
+        let mut cmd = cli();
+        cmd.args(["global-calibrate", "--input"])
+            .arg(&first)
+            .arg("--input")
+            .arg(&second)
+            .args(["--min-samples", "2"]);
+        cmd
+    };
+    let dest = temp.0.join("reports");
+    let out = run(command().args(["--json", "--reports-dir"]).arg(&dest));
+    success(&out);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["orders_submitted"], false);
+    assert_eq!(report["sessions_read"], 2);
+    assert_eq!(report["polls_read"], 2);
+    assert_eq!(report["poll_error_rate_pct"], 50.);
+    assert_eq!(report["config"]["quantile_pct"], 90.);
+    assert_eq!(report["routes"][0]["observations"], 2);
+    assert_eq!(report["recommendations"]["recommended_extra_slip_bps"], 7.5);
+    let dir = fs::read_dir(&dest).unwrap().next().unwrap().unwrap().path();
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.join("global_calibrate.json")).unwrap()).unwrap();
+    assert_eq!(saved, report);
+    let md = fs::read_to_string(dir.join("global_calibrate.md")).unwrap();
+    assert!(md.contains("--extra-slip-bps") && md.contains("BTC"));
+    let plain = run(&mut command());
+    success(&plain);
+    assert_eq!(plain.stdout, md.as_bytes());
+    let invalid = temp.0.join("invalid");
+    for (flag, value) in [("--quantile-pct", "120"), ("--min-samples", "0")] {
+        refusal(
+            &run(command().args([flag, value, "--reports-dir"]).arg(&invalid)),
+            flag.trim_start_matches('-'),
+        );
+        assert!(!invalid.exists());
+    }
+    refusal(
+        &run(command().args(["--reports-dir", "paper/reports"])),
+        "historical artifacts",
+    );
+    fs::write(&second, format!("{other}\n{{bad\n")).unwrap();
+    refusal(&run(command().arg("--reports-dir").arg(&invalid)), "line 2");
+    assert!(!invalid.exists());
+}

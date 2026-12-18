@@ -4,6 +4,7 @@ pub mod alerts;
 pub mod basis_carry;
 pub mod basis_matrix;
 pub mod basis_portfolio;
+pub mod calibrate;
 pub mod carry;
 pub mod carry_matrix;
 pub mod catalog;

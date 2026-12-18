@@ -582,6 +582,43 @@ array clears all targets. Unreadable files, partial JSON, duplicate routes,
 blacklisted assets and spot shorts leave the previous targets active and add
 `hot_reload_targets_failed:` plus the cause to the poll's `preflight_errors`.
 
+### Offline paper calibration
+
+```sh
+meridian global-calibrate --input /tmp/run_a --input /tmp/run_b/snapshots.jsonl \
+  --quantile-pct 90 --min-samples 5 --reports-dir /tmp/calibration --json
+```
+
+Repeat `--input <PATH>` for each recorded `global-paper` session. Supply a
+run directory or the journal file itself. Each session must have at least
+one schema-v1 poll, consecutive indices starting at 1, nondecreasing
+timestamps and `orders_submitted: false`. A corrupt row, including a blank
+or truncated line, fails the whole command before any output directory is
+created. No checkpoint or network access is needed.
+
+Standard output is Markdown by default. `--json` selects JSON. Optional
+`--reports-dir <DIR>` saves both `global_calibrate.json` and
+`global_calibrate.md` under a fresh `DIR/run_*`. The report includes route
+and venue diagnostics, poll error rate and the rationale for each suggestion.
+The command never changes a running session or applies the suggestions.
+
+`--quantile-pct` defaults to 90 and accepts 50 through 99.9. `--min-samples`
+defaults to 5 and must be positive. The minimum applies per route to paired
+bounces for cost, finite spreads for basis and entry, and observations for
+exit confirmation. Smaller samples remain visible in the report.
+
+| Suggested flag | Calculation |
+|---|---|
+| `--extra-slip-bps` | Take half the chosen round-trip bounce percentile for each eligible route. Use p90 across routes, round up to 0.5 bps and limit to 2–25 bps. |
+| `--max-hold-dd-bps` | Multiply the largest within-session basis range by 1.5, round up to 25 bps and limit to 100–400 bps. |
+| `--exit-confirm-polls` | For the longest recovered negative funding or hard comparability hazard streak, use 2 polls for none, 3 for 1–2, 5 for 3–4 and 6 for 5 or more. |
+| `--min-live-exec-spread-bps` | Subtract the unrounded p90 half-cost from the pooled median executable spread and limit to −10 through 2 bps. |
+
+With insufficient evidence, the respective fallbacks are 2 bps, 100 bps,
+2 polls and −3 bps. Use the slippage estimate in research commands that
+accept `--extra-slip-bps`. Evaluate the other three flags with
+`global-paper --replay-snapshots` before starting a new paper run.
+
 ### `global-notify` delivery and offline previews
 
 ```sh

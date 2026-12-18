@@ -49,8 +49,8 @@ impl Default for PaperRunOptions {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-pub(super) struct Snapshot {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Snapshot {
     pub schema_version: u32,
     pub ts_ms: i64,
     pub poll_index: u64,
@@ -79,7 +79,7 @@ pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
         .with_context(|| format!("parse {}", path.display()))
 }
 
-pub(super) fn lines<T: DeserializeOwned>(
+pub(crate) fn lines<T: DeserializeOwned>(
     path: &Path,
 ) -> Result<impl Iterator<Item = Result<T>> + '_> {
     Ok(BufReader::new(File::open(path)?)

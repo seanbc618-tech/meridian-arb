@@ -142,6 +142,7 @@ cargo run -p meridian-cli --locked -- global-cycle \
 | `global-alerts` | Offline | Machine-readable threshold monitoring (`ok`/`warn`/`critical`, optional `--fail-on-critical` CI exit code) over cycle or pillar JSON reports |
 | `global-notify` | Offline / Webhook | Preview saved alert, cycle or paper reports with `--dry-run` or send generic, Slack or Telegram payloads above a severity threshold |
 | `global-paper` / `global-paper-report` | Live / Offline | 7×24 multi-venue read-only paper-trading daemon (PID lock, atomic resume, L2 entry/exit VWAP, sticky 8% hard circuit, bit-identical `--replay-snapshots`) & offline diagnostic tearsheet. `--hot-reload-targets` rereads live targets each poll and keeps the last valid set on error |
+| [`global-calibrate`](docs/CLI_REFERENCE.md#offline-paper-calibration) | Offline | Repeat `--input` for paper run directories or snapshot files. Measure route and venue L2 costs, basis swings and funding streaks to calibrate research slippage, paper drawdown, exit confirmation and entry spread. |
 | `global-dashboard` | Offline | Zero-dependency, zero-CDN dark-mode single-file interactive HTML trading desk (`global_dashboard.html`) combining `global-cycle`, `global-paper`, and `global-friction` with 5 pure-SVG charts. Repeat `--compare-paper-dir` and `--compare-cycle-dir` to compare returns across runs |
 | `global-cycle` | Live / Offline | One-command 11-stage institutional desk cycle (22 files, including `global-margin` & `global_dashboard.html`) with byte-identical `--offline-preflight` replay |
 

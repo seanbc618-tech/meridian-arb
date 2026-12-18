@@ -1,7 +1,10 @@
 use anyhow::Result;
 use meridian_core::{
     config::load_config,
-    global::paper::{report, runtime, PaperConfigOverrides},
+    global::{
+        calibrate::{run_calibrate, CalibrateConfig},
+        paper::{report, runtime, PaperConfigOverrides},
+    },
 };
 use std::path::PathBuf;
 
@@ -115,5 +118,36 @@ pub(crate) fn global_paper_report(args: GlobalPaperReportArgs) -> Result<i32> {
             report.markdown()?
         }
     );
+    Ok(0)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalCalibrateArgs {
+    /// Repeat for each run directory or snapshots.jsonl file.
+    #[arg(long, required = true, value_name = "PATH")]
+    input: Vec<PathBuf>,
+    /// Per-route round-trip cost percentile (50 to 99.9).
+    #[arg(long, default_value_t = CalibrateConfig::default().quantile_pct)]
+    quantile_pct: f64,
+    /// Minimum observations per route for a recommendation.
+    #[arg(long, default_value_t = CalibrateConfig::default().min_samples_per_route)]
+    min_samples: usize,
+    #[arg(long)]
+    json: bool,
+    #[arg(long, value_name = "DIR")]
+    reports_dir: Option<PathBuf>,
+}
+
+pub(crate) fn global_calibrate(args: GlobalCalibrateArgs) -> Result<i32> {
+    let cfg = CalibrateConfig {
+        quantile_pct: args.quantile_pct,
+        min_samples_per_route: args.min_samples,
+    };
+    let report = run_calibrate(&args.input, cfg, args.reports_dir.as_deref())?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", report.markdown()?);
+    }
     Ok(0)
 }

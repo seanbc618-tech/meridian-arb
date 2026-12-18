@@ -2259,3 +2259,108 @@ fn treasury_conservation_and_funding_invariants() -> Result<()> {
     assert!(funded_cases > 0);
     Ok(())
 }
+
+#[test]
+fn calibrate_bounce_bounds_and_determinism_invariants() -> Result<()> {
+    use meridian_core::global::{
+        calibrate::{calibrate_sessions, CalibrateConfig, CalibrateSample},
+        paper::PaperLegObservation,
+    };
+    let mut rng = SplitMix64(SEED);
+    for _ in 0..96 {
+        let cfg = CalibrateConfig {
+            quantile_pct: rng.range(50., 99.9),
+            min_samples_per_route: 1 + rng.choice(5) as usize,
+        };
+        let mut sessions = Vec::new();
+        for _ in 0..=rng.choice(3) {
+            let mut rows = Vec::new();
+            for poll_index in 1..=1 + rng.choice(16) {
+                let mut observations = Vec::new();
+                for (asset, short) in [("ETH", "hl_perp"), ("BTC", "okx_perp")] {
+                    let mid = rng.range(0.01, 100_000.);
+                    observations.push(PaperLegObservation {
+                        canonical_asset: asset.into(),
+                        long_venue: "binance_spot".into(),
+                        short_venue: short.into(),
+                        ready: rng.choice(2) == 0,
+                        l2_verified: rng.choice(2) == 0,
+                        long_entry_vwap: Some(mid * rng.range(1., 1.01)),
+                        long_exit_vwap: Some(mid),
+                        short_entry_vwap: Some(mid),
+                        short_exit_vwap: (rng.choice(5) != 0).then(|| mid * rng.range(1., 1.01)),
+                        // Signed metrics can be negative in real journals. Exercise
+                        // their full quantile ordering here on nonnegative inputs.
+                        live_exec_spread_bps: Some(rng.range(0., 80.)),
+                        live_funding_apr_pct: Some(rng.range(0., 50.)),
+                        long_fee_bps: None,
+                        short_fee_bps: None,
+                        warnings: vec![],
+                        issues: vec![],
+                    });
+                }
+                rows.push(CalibrateSample {
+                    schema_version: 1,
+                    ts_ms: poll_index as i64 * 60_000,
+                    poll_index,
+                    orders_submitted: false,
+                    targets: vec![],
+                    observations,
+                    preflight_errors: vec![],
+                });
+            }
+            sessions.push(rows);
+        }
+        let report = calibrate_sessions(&sessions, cfg)?;
+        let again = calibrate_sessions(&sessions, cfg)?;
+        assert_eq!(serde_json::to_vec(&report)?, serde_json::to_vec(&again)?);
+        assert_eq!(report.markdown()?, again.markdown()?);
+        assert!(!report.orders_submitted);
+        assert_eq!(report.routes.len(), 2);
+        assert_eq!(report.venues.len(), 3);
+        for (ready, verified) in report
+            .routes
+            .iter()
+            .map(|r| (r.ready_pct, r.l2_verified_pct))
+            .chain(
+                report
+                    .venues
+                    .iter()
+                    .map(|v| (v.ready_pct, v.l2_verified_pct)),
+            )
+        {
+            assert!((0.0..=100.).contains(&ready));
+            assert!((0.0..=100.).contains(&verified));
+        }
+        for r in &report.routes {
+            assert_eq!(
+                r.round_trip_l2_bounce_bps.count,
+                r.short_bid_ask_bounce_bps.count
+            );
+            for q in [
+                &r.long_bid_ask_bounce_bps,
+                &r.short_bid_ask_bounce_bps,
+                &r.round_trip_l2_bounce_bps,
+                &r.exec_spread_bps,
+                &r.live_funding_apr_pct,
+            ] {
+                if q.count == 0 {
+                    assert_eq!(
+                        (q.mean, q.p50, q.p90, q.p95, q.max),
+                        (None, None, None, None, None)
+                    );
+                    continue;
+                }
+                let (p50, p90, p95, max) = (
+                    q.p50.unwrap(),
+                    q.p90.unwrap(),
+                    q.p95.unwrap(),
+                    q.max.unwrap(),
+                );
+                assert!(0. <= p50 && p50 <= p90 && p90 <= p95 && p95 <= max);
+                assert!(q.mean.unwrap() >= 0.);
+            }
+        }
+    }
+    Ok(())
+}

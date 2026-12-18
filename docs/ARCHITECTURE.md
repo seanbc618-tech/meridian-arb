@@ -394,6 +394,31 @@ appends `hot_reload_targets_failed:` with the cause to that snapshot's
 `preflight_errors`. The journal records the effective targets so replay never
 consults the changing file. Initial and resumed startup still require valid input.
 
+### Offline L2 calibration with `global-calibrate`
+
+`global/calibrate/mod.rs` reads each paper journal as a separate session using
+the recorder's `Snapshot` type. The pure `calibrate_sessions` function checks
+the schema, order flag, poll sequence, timestamps and duplicate routes.
+All inputs must pass before the writer creates a report directory. Reports
+contain no clock or path fields. Ordered route and venue maps give stable output.
+
+For each positive, finite VWAP pair, the long leg costs
+`max(0, entry / exit - 1) × 10,000` bps and the short leg costs
+`max(0, exit / entry - 1) × 10,000` bps. A round trip requires both legs in
+the same poll. A single valid leg still contributes to its venue. Venue
+readiness and L2 verification reflect the route flags for each observed leg.
+Spread and funding retain their signs. Missing statistics serialize as `null`.
+Each poll with one or more preflight errors counts once toward the error rate.
+
+Session boundaries reset funding signs, negative streaks, hard comparability
+hazards and spread extrema. Missing routes break streaks. Missing APR also
+breaks the funding sequence. Only a recovery observed in the same session
+qualifies a streak for exit confirmation. Each route reports the largest
+within-session spread range. The analyzer uses `stats::percentile` for linear
+interpolation and always retains sparse routes in the diagnostic tables.
+Recommendations feed subsequent research and paper replay manually. The
+auditor has no market client, order path or configuration writes.
+
 ### Read-only notifications with `global-notify`
 
 `global/notify/format.rs` converts saved alert, cycle and paper summaries to a
