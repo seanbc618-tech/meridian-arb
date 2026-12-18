@@ -4,7 +4,7 @@
 
 **Meridian** is a pure-Rust, read-only **global multi-asset arbitrage operating system** — spanning discovery, mark-to-market basis backtesting, zero-lookahead walk-forward OOS research, 7×24 multi-venue paper trading, institutional margin/liquidation & L2 capacity friction modeling, and L2 pre-trade verification across **42 crypto & RWA (tokenized US equities, ETFs, commodities, FX) venues worldwide**.
 
-> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `357/357` offline workspace tests passing.
+> **Zero-Risk Guarantee**: Public market data APIs only · Zero API keys · Zero live order submission (`orders_submitted: false`) · Zero production `.unwrap()` / `.expect()` · `360/360` offline workspace tests passing.
 
 ---
 
@@ -25,7 +25,7 @@ Unidirectional, cleanly decoupled layers — adding a new exchange touches **one
 
 ```mermaid
 flowchart LR
-    subgraph Adapters["42 Global Venue Adapters (crates/hl-okx-core/src/global/venues/)"]
+    subgraph Adapters["42 Global Venue Adapters (crates/meridian-core/src/global/venues/)"]
         SPOT["Crypto Spot (15 — Long-Only Cash & Carry)\nFiat USD: Coinbase · Kraken · Bitfinex · Crypto.com\nUSDT: MEXC (5 bps) · Binance · OKX · Bybit · Gate · Bitget · KuCoin · BingX · HTX · Poloniex · XT"]
         CEX["CEX Perps (16)\nBinance · OKX · Bybit · Bitget · Gate · HTX\nKraken · KuCoin · MEXC · BingX · Crypto.com · WOO X\nDeribit · Bitfinex · WhiteBIT · WEEX"]
         DEX["On-Chain Perp DEXs (7)\nHyperliquid · Lighter · Extended · dYdX\nParadex · Aster · Backpack"]
@@ -44,7 +44,7 @@ flowchart LR
         Ops["scorecard · preflight · rebalance\nTier A/B/C & live L2 trade gating"]
     end
 
-    CLI["Thin CLI (hl-okx-cli)\nglobal-* & legacy paper/replay"]
+    CLI["Thin CLI (meridian-cli)\nglobal-* & legacy paper/replay"]
 
     Adapters --> Model --> Risk
     Risk --> Live & Hist
@@ -58,33 +58,33 @@ Deep engineering notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and 
 
 ## Quick Start
 
-Requires **Rust 1.88+** (verified on `rustc 1.100.1`). Run all commands from the repository root.
+Requires **Rust 1.88+** (verified on `rustc 1.100.1`). Run all commands from the repository root. The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary and uses the library in `crates/meridian-core`.
 
 ```bash
-# 1. Offline verification (357 tests, zero network, frozen archives untouched)
+# 1. Offline verification (360 tests, zero network, frozen archives untouched)
 cargo test --workspace --locked
-cargo run -p hl-okx-arb --locked -- global-doctor
+cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
 
 # 2. Inspect all 42 registered venues and capability matrix (add --probe-rtt for live latency)
-cargo run -p hl-okx-arb --locked -- global-venues
+cargo run -p meridian-cli --locked -- global-venues
 
 # 3. Live 42-venue spread scan with L2 order-book depth verification
-cargo run -p hl-okx-arb --locked -- global-scan --verify-top 15 --notional-usd 10000 --reports-dir /tmp/global-scan
+cargo run -p meridian-cli --locked -- global-scan --verify-top 15 --notional-usd 10000 --reports-dir /tmp/global-scan
 
 # 4. 60-day hourly MTM + settled funding matrix across crypto or RWA assets
-cargo run -p hl-okx-arb --locked -- global-basis-matrix \
+cargo run -p meridian-cli --locked -- global-basis-matrix \
   --assets BTC,ETH,SOL --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
 
 # 5. Offline walk-forward OOS + Tier A/B/C institutional scorecard
-cargo run -p hl-okx-arb --locked -- global-walk-forward \
+cargo run -p meridian-cli --locked -- global-walk-forward \
   --archive-file /tmp/basis-60d/global_basis_matrix.json \
   --train-days 14 --test-days 14 --carry-over --rank-by funding-apr --reports-dir /tmp/wf-60d
-cargo run -p hl-okx-arb --locked -- global-scorecard \
+cargo run -p meridian-cli --locked -- global-scorecard \
   --archive-file /tmp/basis-60d/global_basis_matrix.json --reports-dir /tmp/scorecard-60d
 
 # 6. One-command closed-loop desk cycle (Scorecard -> OOS -> Portfolio -> Stress -> Correlation -> Live L2 Preflight -> Gated Rebalance -> 6-Pillar Desk Brief)
-cargo run -p hl-okx-arb --locked -- global-cycle \
+cargo run -p meridian-cli --locked -- global-cycle \
   --archive-file /tmp/basis-60d/global_basis_matrix.json \
   --capital-usd 100000 --max-long-venue-pct 35 --max-short-venue-pct 25 \
   --min-persistence-pct 75 --min-entry-basis-bps 0.0 \
@@ -110,7 +110,7 @@ cargo run -p hl-okx-arb --locked -- global-cycle \
 
 ## CLI Command Reference
 
-### Global Arbitrage OS (`cargo run -p hl-okx-arb --locked -- <cmd>`)
+### Global Arbitrage OS (`cargo run -p meridian-cli --locked -- <cmd>`)
 
 | Command | Mode | Purpose |
 | --- | :---: | --- |

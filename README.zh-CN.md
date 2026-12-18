@@ -4,7 +4,7 @@
 
 **Meridian** 是一套纯 Rust 实现的只读 **全球多资产套利操作系统**——集跨市场机会发现、小时级盯市（MTM）回测、零前视滚动样本外（Walk-Forward OOS）研究、7×24 多所纸面交易、机构级保证金强平与 L2 容量摩擦建模、实盘 L2 盘口预检于一体，覆盖全球 **42 家加密与 RWA（代币化美股、ETF、大宗商品、外汇）交易场所**。
 
-> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `357/357` 项离线测试全通过。
+> **零风险红线**：仅调用公开行情 API · 零 API 密钥 · 零真钱下单（`orders_submitted: false`） · 生产代码零 `.unwrap()` / `.expect()` · `360/360` 项离线测试全通过。
 
 ---
 
@@ -25,7 +25,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Adapters["42 家全球交易所适配器 (crates/hl-okx-core/src/global/venues/)"]
+    subgraph Adapters["42 家全球交易所适配器 (crates/meridian-core/src/global/venues/)"]
         SPOT["加密现货 (15 — 仅多头期现套利)\n法币 USD: Coinbase · Kraken · Bitfinex · Crypto.com\nUSDT: MEXC (5 bps) · Binance · OKX · Bybit · Gate · Bitget · KuCoin · BingX · HTX · Poloniex · XT"]
         CEX["CEX 永续 (16)\nBinance · OKX · Bybit · Bitget · Gate · HTX\nKraken · KuCoin · MEXC · BingX · Crypto.com · WOO X\nDeribit · Bitfinex · WhiteBIT · WEEX"]
         DEX["链上永续 DEX (7)\nHyperliquid · Lighter · Extended · dYdX\nParadex · Aster · Backpack"]
@@ -44,7 +44,7 @@ flowchart LR
         Ops["scorecard · preflight · rebalance\nTier A/B/C 与实盘 L2 门禁"]
     end
 
-    CLI["薄层 CLI (hl-okx-cli)\nglobal-* 与经典纸面/回放套件"]
+    CLI["薄层 CLI (meridian-cli)\nglobal-* 与经典纸面/回放套件"]
 
     Adapters --> Model --> Risk
     Risk --> Live & Hist
@@ -58,33 +58,33 @@ flowchart LR
 
 ## 快速开始
 
-需要 **Rust 1.88+**（已于 `rustc 1.100.1` 验证）。以下所有命令均在仓库根目录执行。
+需要 **Rust 1.88+**（已于 `rustc 1.100.1` 验证）。以下所有命令均在仓库根目录执行。`crates/meridian-cli` 下的 `meridian-cli` 包使用 `crates/meridian-core` 中的核心库，生成可执行文件 `meridian`。
 
 ```bash
-# 1. 离线全量校验（357 项测试，不碰外网、不覆盖冻结归档）
+# 1. 离线全量校验（360 项测试，不碰外网、不覆盖冻结归档）
 cargo test --workspace --locked
-cargo run -p hl-okx-arb --locked -- global-doctor
+cargo run -p meridian-cli --locked -- global-doctor
 ./paper/run.sh doctor
 
 # 2. 查看 42 家已注册交易所能力矩阵（加 --probe-rtt 可并发探测实时延迟）
-cargo run -p hl-okx-arb --locked -- global-venues
+cargo run -p meridian-cli --locked -- global-venues
 
 # 3. 实时 42 所跨市场价差扫描 + 顶部候选 L2 深度验证
-cargo run -p hl-okx-arb --locked -- global-scan --verify-top 15 --notional-usd 10000 --reports-dir /tmp/global-scan
+cargo run -p meridian-cli --locked -- global-scan --verify-top 15 --notional-usd 10000 --reports-dir /tmp/global-scan
 
 # 4. 60 天小时级基差 MTM + 已结算资金费矩阵回测（支持加密或 RWA 标的）
-cargo run -p hl-okx-arb --locked -- global-basis-matrix \
+cargo run -p meridian-cli --locked -- global-basis-matrix \
   --assets BTC,ETH,SOL --days 60 --notional-usd 10000 --reports-dir /tmp/basis-60d
 
 # 5. 离线滚动 Walk-Forward OOS 检验 + Tier A/B/C 机构评分卡
-cargo run -p hl-okx-arb --locked -- global-walk-forward \
+cargo run -p meridian-cli --locked -- global-walk-forward \
   --archive-file /tmp/basis-60d/global_basis_matrix.json \
   --train-days 14 --test-days 14 --carry-over --rank-by funding-apr --reports-dir /tmp/wf-60d
-cargo run -p hl-okx-arb --locked -- global-scorecard \
+cargo run -p meridian-cli --locked -- global-scorecard \
   --archive-file /tmp/basis-60d/global_basis_matrix.json --reports-dir /tmp/scorecard-60d
 
 # 6. 一键实盘闭环总控（评分卡 -> OOS -> 组合 -> 压力测试 -> 相关性 -> 实时 L2 预检 -> 双门禁调仓 -> 六维简报）
-cargo run -p hl-okx-arb --locked -- global-cycle \
+cargo run -p meridian-cli --locked -- global-cycle \
   --archive-file /tmp/basis-60d/global_basis_matrix.json \
   --capital-usd 100000 --max-long-venue-pct 35 --max-short-venue-pct 25 \
   --min-persistence-pct 75 --min-entry-basis-bps 0.0 \
@@ -110,7 +110,7 @@ cargo run -p hl-okx-arb --locked -- global-cycle \
 
 ## 核心 CLI 命令速查
 
-### 全球套利引擎（`cargo run -p hl-okx-arb --locked -- <命令>`）
+### 全球套利引擎（`cargo run -p meridian-cli --locked -- <命令>`）
 
 | 命令 | 模式 | 功能说明 |
 | --- | :---: | --- |

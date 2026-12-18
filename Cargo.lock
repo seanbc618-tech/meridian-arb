@@ -399,29 +399,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hl-okx-arb"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "hl-okx-core",
- "serde_json",
-]
-
-[[package]]
-name = "hl-okx-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
-]
-
-[[package]]
 name = "http"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,6 +660,29 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "meridian-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "meridian-core",
+ "serde_json",
+]
+
+[[package]]
+name = "meridian-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+]
 
 [[package]]
 name = "mime"

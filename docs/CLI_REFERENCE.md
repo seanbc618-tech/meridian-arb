@@ -1,6 +1,8 @@
 # Meridian (`meridian-arb`) — Rust CLI Reference
 
-Run from the repository root. All commands support `-h, --help`; use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`.
+The `meridian-cli` package in `crates/meridian-cli` builds the `meridian` binary using the library in `crates/meridian-core`. From the repository root, run `cargo run -p meridian-cli --locked -- <command>` or `./paper/run.sh <command>`. Examples starting with `meridian` assume the binary is on your `PATH`.
+
+All commands support `-h, --help`. Use `./paper/run.sh help <command>` to display command help. The wrapper also supports `./paper/run.sh test` and forwards any remaining arguments to `cargo test --workspace --locked`.
 
 Where supported, `--reports-dir <DIR>` specifies the parent for a fresh `run_*` output directory. Its default is `paper/reports/rust`. `doctor`, `snapshots-inspect`, `archive-inspect`, `stress-l2`, and `global-scan` write only to stdout by default. Switches default to off. A missing `--strategy <NAME>` uses the configured strategy (`hl_okx_basis` in the checked-in configuration). All examples that write files use an isolated temporary directory.
 
@@ -26,7 +28,7 @@ Where supported, `--reports-dir <DIR>` specifies the parent for a fresh `run_*` 
 | `archive-inspect` | Required `--path <PATH>` for one JSON archive or a directory. Optional `--strict` exits nonzero on an incomplete audit. Optional `--reports-dir <DIR>` enables JSON and Markdown artifacts on successful inspection. |
 
 ```sh
-demo="$(mktemp -d /tmp/hl-okx-cli.XXXXXX)"
+demo="$(mktemp -d /tmp/meridian-cli.XXXXXX)"
 ./paper/run.sh list-strategies
 ./paper/run.sh accept
 ./paper/run.sh stress-l2 --reports-dir "$demo/reports"
@@ -66,7 +68,7 @@ start=$(( end - 7 * 86400000 ))
 ./paper/run.sh download-fx --start-ms "$start" --end-ms "$end" --output-dir "$demo/venues"
 ./paper/run.sh backtest --coin BTC --days 30 --reports-dir "$demo/reports"
 ./paper/run.sh backtest-compare --archive backtest/data/btc_30d.json --reports-dir "$demo/reports"
-./paper/run.sh backtest-compare --venue-archive-dir /tmp/hl-okx-venue-archives --coin BTC --pair okx:bitget --reports-dir "$demo/reports"
+./paper/run.sh backtest-compare --venue-archive-dir /tmp/meridian-venue-archives --coin BTC --pair okx:bitget --reports-dir "$demo/reports"
 ./paper/run.sh backtest-btc --reports-dir "$demo/reports"
 ./paper/run.sh backtest-universe --reports-dir "$demo/reports"
 ./paper/run.sh backtest-venues --reports-dir "$demo/reports"
@@ -509,10 +511,10 @@ day is classified as spiky with unavailable daily statistics.
 ### Global paper trading
 
 ```sh
-hl-okx-arb global-paper --targets-file targets.json --reports-dir /tmp/global-paper --max-polls 2
-hl-okx-arb global-paper --targets-file targets.json --resume-dir <RUN_DIR>
-hl-okx-arb global-paper --replay-snapshots <RUN_DIR>/snapshots.jsonl --reports-dir /tmp/paper-replay
-hl-okx-arb global-paper-report --run-dir <RUN_DIR> --json
+meridian global-paper --targets-file targets.json --reports-dir /tmp/global-paper --max-polls 2
+meridian global-paper --targets-file targets.json --resume-dir <RUN_DIR>
+meridian global-paper --replay-snapshots <RUN_DIR>/snapshots.jsonl --reports-dir /tmp/paper-replay
+meridian global-paper-report --run-dir <RUN_DIR> --json
 ```
 
 Targets may be a position array with `target_notional_usd` or a portfolio
@@ -532,7 +534,7 @@ completed run and writes JSON and Markdown there or into `--reports-dir`.
 ### Margin tiers & liquidation distance
 
 ```sh
-hl-okx-arb global-margin --portfolio-file <PORTFOLIO_JSON> --perp-leverage 3 --min-liq-distance-pct 25 --json --reports-dir /tmp/global-margin
+meridian global-margin --portfolio-file <PORTFOLIO_JSON> --perp-leverage 3 --min-liq-distance-pct 25 --json --reports-dir /tmp/global-margin
 ```
 
 `global-margin` evaluates an exported `global_basis_portfolio.json` offline,
@@ -545,8 +547,8 @@ producing 21 deterministic files per full cycle.
 ### Non-linear L2 impact ladder & transfer drag
 
 ```sh
-hl-okx-arb global-friction --rebalance-file <REBALANCE_JSON> --opportunity-apr-pct 6 --json --reports-dir /tmp/global-friction
-hl-okx-arb global-friction --live-targets <TARGETS_JSON> --max-impact-bps 10 --hold-days 30 --json --reports-dir /tmp/global-friction
+meridian global-friction --rebalance-file <REBALANCE_JSON> --opportunity-apr-pct 6 --json --reports-dir /tmp/global-friction
+meridian global-friction --live-targets <TARGETS_JSON> --max-impact-bps 10 --hold-days 30 --json --reports-dir /tmp/global-friction
 ```
 
 `global-friction` combines offline cross-venue transfer latency & dead-capital
@@ -556,8 +558,8 @@ ladders across `$1k → $250k` (`--live-targets`, public books only, zero orders
 ### Zero-dependency interactive HTML dashboard
 
 ```sh
-hl-okx-arb global-dashboard --cycle-dir <CYCLE_RUN_DIR> --reports-dir /tmp/global-dashboard
-hl-okx-arb global-dashboard --cycle-dir <CYCLE_RUN_DIR> --paper-dir <PAPER_RUN_DIR> --friction-file <FRICTION_JSON> --reports-dir /tmp/global-dashboard
+meridian global-dashboard --cycle-dir <CYCLE_RUN_DIR> --reports-dir /tmp/global-dashboard
+meridian global-dashboard --cycle-dir <CYCLE_RUN_DIR> --paper-dir <PAPER_RUN_DIR> --friction-file <FRICTION_JSON> --reports-dir /tmp/global-dashboard
 ```
 
 `global-dashboard` reads completed `global-cycle`, `global-paper`, and optional

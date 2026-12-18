@@ -1,6 +1,6 @@
 # Meridian (`meridian-arb`) — Rust Architecture
 
-`crates/hl-okx-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/hl-okx-cli` builds the `hl-okx-arb` binary and owns argument parsing and output-path validation. `./paper/run.sh` runs the binary from the repository root with locked dependencies. Its `test` shortcut runs the locked workspace test suite.
+The `meridian_core` library in `crates/meridian-core` contains the market adapters, strategy plugins, paper engine, simulators, and report readers. `crates/meridian-cli` builds the `meridian` binary and owns argument parsing and output-path validation. From the repository root, `cargo run -p meridian-cli --locked -- global-doctor` and `./paper/run.sh global-doctor` run the same offline checks. The wrapper uses the workspace’s only binary, `meridian`. Its `test` shortcut runs the locked workspace test suite.
 
 ## Paper runtime
 
@@ -13,7 +13,7 @@
 
 The [CLI reference](CLI_REFERENCE.md) lists every subcommand and its options. `./paper/run.sh --help` shows the command inventory.
 
-The CLI entry point in `crates/hl-okx-cli/src/main.rs` defines the command surface and dispatches to `commands/{backtest,paper,venues,ops}.rs`. Each command owns its argument handling and calls the core library. Shared output allocation and protected-path validation live in `paths.rs`.
+The CLI entry point in `crates/meridian-cli/src/main.rs` defines the command surface and dispatches to `commands/{backtest,paper,venues,ops}.rs`. Each command owns its argument handling and calls the core library. Shared output allocation and protected-path validation live in `paths.rs`.
 
 
 `doctor` runs configuration validation, paper acceptance, six L2 stress scenarios, frozen BTC archive inspection, and protected-directory readability checks. It collects all five outcomes, reports the default paper lock as informational, and emits JSON to stdout. An explicit `--reports-dir` adds JSON and Markdown artifacts after destination validation.
@@ -47,7 +47,7 @@ Paper reports, snapshot inspection and watch reports use the same finite-sample 
 
 ## Safety and risk
 
-Values below are from [paper/config.yaml](../paper/config.yaml) and the shared caps in [risk.rs](../crates/hl-okx-core/src/risk.rs).
+Values below are from [paper/config.yaml](../paper/config.yaml) and the shared caps in [risk.rs](../crates/meridian-core/src/risk.rs).
 
 | Guard | Configuration or invariant |
 |---|---|

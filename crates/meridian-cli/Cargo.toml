@@ -1,0 +1,17 @@
+[package]
+name = "meridian-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Meridian paper trading and backtest CLI. Public data only."
+
+[[bin]]
+name = "meridian"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+meridian-core = { path = "../meridian-core" }
+serde_json.workspace = true

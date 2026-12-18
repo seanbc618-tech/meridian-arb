@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/hl-okx-core", "crates/hl-okx-cli"]
+members = ["crates/meridian-core", "crates/meridian-cli"]
 resolver = "2"
 
 [workspace.package]
