@@ -125,6 +125,23 @@ impl PublicClient {
         self.request_json(url, Some(body), timeout)
     }
 
+    /// Webhooks can reply with plain text. Never retry or expose URL-bearing errors.
+    pub(crate) fn post_notification(&self, url: reqwest::Url, body: &Value) -> Result<u16> {
+        assert_public_hl(body)?;
+        let status = self
+            .inner
+            .post(url)
+            .json(body)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .map_err(|_| anyhow::anyhow!("webhook delivery failed"))?
+            .status();
+        if !status.is_success() {
+            bail!("webhook returned HTTP {}", status.as_u16());
+        }
+        Ok(status.as_u16())
+    }
+
     fn request_json(&self, url: &str, body: Option<&Value>, timeout: Duration) -> Result<Value> {
         assert_public_url(url)?;
         let start = Instant::now();

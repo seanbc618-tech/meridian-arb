@@ -31,6 +31,9 @@ pub(crate) struct GlobalPaperArgs {
     max_polls: Option<u64>,
     #[arg(long)]
     stop_on_hard_circuit: bool,
+    /// Revalidate the targets file before each live poll, retaining the last valid set on error.
+    #[arg(long, conflicts_with = "replay_snapshots")]
+    hot_reload_targets: bool,
     #[arg(long, allow_negative_numbers = true)]
     max_hold_dd_bps: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -77,6 +80,7 @@ pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
                 duration_seconds: args.duration_seconds,
                 max_polls: args.max_polls,
                 stop_on_hard_circuit: args.stop_on_hard_circuit,
+                hot_reload_targets: args.hot_reload_targets,
                 config_overrides: overrides,
             },
         )?,

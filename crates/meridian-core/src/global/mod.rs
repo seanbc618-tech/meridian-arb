@@ -15,6 +15,7 @@ pub mod doctor;
 pub mod friction;
 pub mod margin;
 pub mod model;
+pub mod notify;
 pub mod portfolio;
 pub mod preflight;
 pub mod rebalance;

@@ -3218,3 +3218,116 @@ fn global_dashboard_offline_cycle_and_prevalidation() {
     );
     assert!(!bad.exists());
 }
+
+#[test]
+fn global_notify_formats_and_refuses_unsafe_delivery() {
+    let temp = Temp::new();
+    let input = temp.write(
+        "alerts.json",
+        r#"{"overall_status":"warn","orders_submitted":false,"alerts":[]}"#,
+    );
+    let mut cmd = cli();
+    cmd.args(["global-notify", "--input"]).arg(input);
+    let out = run(cmd.args(["--format", "slack", "--dry-run", "--json"]));
+    success(&out);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["orders_submitted"], false);
+    assert_eq!(doc["dispatched"], false);
+    assert_eq!(doc["severity"], "warn");
+    assert!(doc["payload"]["blocks"].is_array());
+    for (args, message) in [
+        (["--format", "telegram"], "--telegram-chat-id"),
+        (
+            ["--webhook-url", "ftp://host/secret"],
+            "http:// or https://",
+        ),
+        (
+            [
+                "--webhook-url",
+                "https://host/api/v5/trade/order?token=secret",
+            ],
+            "blocked non-public",
+        ),
+    ] {
+        let out = run(cli()
+            .args(["global-notify", "--input"])
+            .arg(temp.0.join("alerts.json"))
+            .args(args));
+        refusal(&out, message);
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("secret"));
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn global_dashboard_refresh_and_multi_run_comparison() {
+    let temp = Temp::new();
+    let paper = temp.0.join("paper-a");
+    let other = temp.0.join("paper-b");
+    let cycle = temp.0.join("cycle-c");
+    for dir in [&paper, &other, &cycle] {
+        fs::create_dir(dir).unwrap();
+    }
+    for dir in [&paper, &other] {
+        fs::write(
+            dir.join("global_paper_report.json"),
+            r#"{"return_pct":0.42,"stop":{"hard_circuit":false,"max_drawdown_pct":0.2}}"#,
+        )
+        .unwrap();
+    }
+    fs::write(
+        cycle.join("global_cycle.json"),
+        r#"{"alerts_status":"warn","oos_net_usd":null}"#,
+    )
+    .unwrap();
+    let mut cmd = cli();
+    cmd.args(["global-dashboard", "--paper-dir"])
+        .arg(&paper)
+        .arg("--compare-paper-dir")
+        .arg(&other)
+        .arg("--compare-cycle-dir")
+        .arg(&cycle);
+    let invalid = temp.0.join("invalid");
+    let mut bad = cli();
+    bad.args(["global-dashboard", "--paper-dir"])
+        .arg(&paper)
+        .args(["--refresh-secs", "1", "--reports-dir"])
+        .arg(&invalid);
+    refusal(&run(&mut bad), "--refresh-secs");
+    assert!(!invalid.exists());
+    cmd.args(["--refresh-secs", "15"]);
+    let first = run(&mut cmd);
+    success(&first);
+    assert_eq!(first.stdout, run(&mut cmd).stdout);
+    let html = String::from_utf8(first.stdout).unwrap();
+    for expected in [
+        r#"<meta http-equiv="refresh" content="15">"#,
+        "AUTO-REFRESH: 15s",
+        "Run Comparison",
+        "paper-a",
+        "paper-b",
+        "cycle-c",
+    ] {
+        assert!(html.contains(expected), "{expected}");
+    }
+    assert!(!html.contains("http://") && !html.contains("https://"));
+}
+
+#[test]
+fn global_paper_rejects_replay_hot_reload() {
+    let temp = Temp::new();
+    let invalid = temp.0.join("invalid");
+    refusal(
+        &run(cli()
+            .args([
+                "global-paper",
+                "--hot-reload-targets",
+                "--replay-snapshots",
+                "input",
+                "--reports-dir",
+            ])
+            .arg(&invalid)),
+        "--hot-reload-targets",
+    );
+    assert!(!invalid.exists());
+}

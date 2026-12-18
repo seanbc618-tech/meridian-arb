@@ -363,6 +363,25 @@ discards a partial final snapshot row, and regenerates the derived events
 and checkpoint. Offline replay and the completed-run tearsheet use the
 same engine without a market-data client.
 
+With `--hot-reload-targets`, each live poll reloads the complete file and
+validates the proposed routes together with open positions before fetching
+quotes. A failed read, parse or validation keeps the last accepted set and
+appends `hot_reload_targets_failed:` with the cause to that snapshot's
+`preflight_errors`. The journal records the effective targets so replay never
+consults the changing file. Initial and resumed startup still require valid input.
+
+### Read-only notifications
+
+`global/notify/format.rs` converts saved alert, cycle and paper summaries to a
+`NotifyEvent` and renders generic JSON, Slack blocks or Telegram text without
+I/O. The dispatcher in `notify/mod.rs` reads one file and checks the threshold
+using the existing ordered alert severity. Dry runs, missing destinations and
+below-threshold events create no HTTP client. Eligible deliveries use a single
+JSON POST through `http.rs` with redirects disabled and a ten-second timeout.
+Only a 2xx status counts as delivery. The body may be plain text. URL validation
+and transport errors omit secrets, and the result retains only the scheme,
+host and a redaction marker. Notifications have no order submission path.
+
 ### Institutional margin, liquidation & trading friction
 
 `global/margin/` models conservative per-venue margin tiers across all 42
@@ -381,7 +400,7 @@ submission.
 
 ### Zero-dependency interactive HTML trading desk dashboard
 
-`global/dashboard/` (`model.rs`, `charts.rs`, `render.rs`, `mod.rs`) aggregates
+`global/dashboard/` (`loader.rs`, `model.rs`, `charts.rs`, `render.rs`, `mod.rs`) aggregates
 offline `global-cycle`, `global-paper`, and `global-friction` JSON/CSV artifacts
 into a deterministic, single-file, zero-CDN dark-mode HTML dashboard
 (`global_dashboard.html`) with pure-SVG equity/drawdown curves, Walk-Forward
@@ -389,3 +408,11 @@ OOS fold bars, correlation heatmap, stress/margin-topup waterfall, liquidation
 safety gauges, and client-side tab/filter/sort interactivity. Every `global-cycle`
 run now emits `global_dashboard.html` automatically (11 stages / 22 byte-identical
 files).
+
+When comparison directories are supplied, `comparison.rs` projects primary
+and additional report data into rows for a sortable table and signed SVG bars.
+Paper returns cover the entire run. Cycle percentages use walk-forward OOS
+return and worst fold drawdown, converting basis points to percent. Missing
+walk-forward metrics stay null. Rendering uses stable input order and escaped
+labels. Optional meta refresh reloads the same HTML file without external assets,
+background requests or a report-generation process.

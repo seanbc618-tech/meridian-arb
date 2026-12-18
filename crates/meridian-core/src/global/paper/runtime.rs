@@ -32,7 +32,21 @@ pub struct PaperRunOptions {
     pub duration_seconds: u64,
     pub max_polls: Option<u64>,
     pub stop_on_hard_circuit: bool,
+    pub hot_reload_targets: bool,
     pub config_overrides: PaperConfigOverrides,
+}
+
+impl Default for PaperRunOptions {
+    fn default() -> Self {
+        Self {
+            interval_seconds: 60,
+            duration_seconds: 3600,
+            max_polls: None,
+            stop_on_hard_circuit: false,
+            hot_reload_targets: false,
+            config_overrides: PaperConfigOverrides::default(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -224,6 +238,26 @@ fn positions(targets: &[PaperTarget], state: &GlobalPaperState) -> Vec<PositionS
     rows.into_values().collect()
 }
 
+fn reload_targets_if_valid(
+    config: &Config,
+    targets_file: &Path,
+    current_targets: Vec<PaperTarget>,
+    state: &GlobalPaperState,
+    preflight: &PreflightConfig,
+) -> (Vec<PaperTarget>, Option<String>) {
+    let update = load_targets(targets_file).and_then(|candidate| {
+        validate_targets(config, &positions(&candidate, state), preflight)?;
+        Ok(candidate)
+    });
+    match update {
+        Ok(candidate) => (candidate, None),
+        Err(e) => (
+            current_targets,
+            Some(format!("hot_reload_targets_failed: {e:#}")),
+        ),
+    }
+}
+
 pub fn run_live(
     config: &Config,
     targets_file: &Path,
@@ -241,7 +275,7 @@ pub fn run_live(
         reports_dir.is_some() != resume.is_some(),
         "choose reports-dir or resume-dir"
     );
-    let targets = load_targets(targets_file)?;
+    let mut targets = load_targets(targets_file)?;
     let dir = resolve_output_dir(
         &config.repo_root,
         resume.or(reports_dir).context("missing run directory")?,
@@ -298,9 +332,15 @@ pub fn run_live(
             break "duration_elapsed";
         }
         let tick = Instant::now();
+        let mut preflight_errors = Vec::new();
+        if options.hot_reload_targets {
+            let (next, error) =
+                reload_targets_if_valid(config, targets_file, targets, engine.state(), &preflight);
+            targets = next;
+            preflight_errors.extend(error);
+        }
         let input = positions(&targets, engine.state());
         let mut observations = Vec::new();
-        let mut preflight_errors = Vec::new();
         if !input.is_empty() {
             match fetch_preflight(config, &input, &preflight) {
                 Ok(report) => {

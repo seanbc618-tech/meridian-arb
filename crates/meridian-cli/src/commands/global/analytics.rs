@@ -329,6 +329,12 @@ pub(crate) fn global_friction(args: GlobalFrictionArgs) -> Result<i32> {
 
 #[derive(clap::Args)]
 pub(crate) struct GlobalDashboardArgs {
+    #[arg(long, value_parser = clap::value_parser!(u64).range(5..))]
+    refresh_secs: Option<u64>,
+    #[arg(long)]
+    compare_paper_dir: Vec<PathBuf>,
+    #[arg(long)]
+    compare_cycle_dir: Vec<PathBuf>,
     #[arg(long)]
     cycle_dir: Option<PathBuf>,
     #[arg(long)]
@@ -342,13 +348,20 @@ pub(crate) struct GlobalDashboardArgs {
 }
 
 pub(crate) fn global_dashboard(args: GlobalDashboardArgs) -> Result<i32> {
-    use meridian_core::global::dashboard::{render_dashboard_html, run_dashboard};
-    let out = run_dashboard(
+    use meridian_core::global::dashboard::{
+        render_dashboard_html, run_dashboard_with_options, DashboardOptions,
+    };
+    let out = run_dashboard_with_options(
         &load_config(None)?.repo_root,
         args.cycle_dir.as_deref(),
         args.paper_dir.as_deref(),
         args.friction_file.as_deref(),
         args.reports_dir.as_deref(),
+        &DashboardOptions {
+            refresh_secs: args.refresh_secs,
+            compare_paper_dir: args.compare_paper_dir,
+            compare_cycle_dir: args.compare_cycle_dir,
+        },
     )?;
     if args.json || args.reports_dir.is_some() {
         println!("{}", serde_json::to_string_pretty(&out)?);

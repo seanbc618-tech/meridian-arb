@@ -409,3 +409,39 @@ pub(crate) fn global_alerts(a: GlobalAlertsArgs) -> Result<i32> {
         a.fail_on_critical && r.overall_status == Severity::Critical,
     ))
 }
+
+#[derive(clap::Args)]
+pub(crate) struct GlobalNotifyArgs {
+    #[arg(long)]
+    input: PathBuf,
+    #[arg(long, default_value = "generic", value_parser = ["generic", "slack", "telegram"])]
+    format: String,
+    #[arg(long, default_value = "warn", value_parser = ["ok", "warn", "critical"])]
+    min_severity: String,
+    #[arg(long)]
+    webhook_url: Option<String>,
+    #[arg(long, allow_negative_numbers = true)]
+    telegram_chat_id: Option<String>,
+    #[arg(long)]
+    dry_run: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+pub(crate) fn global_notify(args: GlobalNotifyArgs) -> Result<i32> {
+    use meridian_core::global::notify::{parse_severity, run_notify};
+    let result = run_notify(
+        &args.input,
+        &args.format,
+        parse_severity(&args.min_severity)?,
+        args.webhook_url.as_deref(),
+        args.telegram_chat_id.as_deref(),
+        args.dry_run,
+    )?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&result.payload)?);
+    }
+    Ok(0)
+}

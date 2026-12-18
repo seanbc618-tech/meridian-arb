@@ -1,6 +1,6 @@
 //! Offline JSON/CSV report loader assembling a unified `DashboardBundle`.
 
-use super::model::*;
+use super::{comparison, model::*, DashboardOptions};
 use crate::global::paper::report::read_report as read_paper_report;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
@@ -37,21 +37,20 @@ fn downsample_curve(raw: Vec<CurvePoint>, max_points: usize) -> Vec<CurvePoint> 
         .collect()
 }
 
-fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle) -> Result<()> {
+fn cycle_report(dir: &Path) -> Result<Value> {
     ensure!(
         dir.is_dir(),
         "cycle-dir is not a directory: {}",
         dir.display()
     );
-    let cycle = read_optional_json(&dir.join("global_cycle.json"))?
-        .with_context(|| format!("missing global_cycle.json in {}", dir.display()))?;
+    read_optional_json(&dir.join("global_cycle.json"))?
+        .with_context(|| format!("missing global_cycle.json in {}", dir.display()))
+}
+
+fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Result<()> {
+    let cycle = cycle_report(dir)?;
     let status = str_at(&cycle, "alerts_status");
-    let status_tone = match status.as_str() {
-        "ok" => Tone::Ok,
-        "warn" => Tone::Warn,
-        "critical" => Tone::Critical,
-        _ => Tone::Neutral,
-    };
+    let status_tone = comparison::cycle_tone(&status);
     b.kpis.push(KpiCard {
         label: "Desk Status".into(),
         value: status.to_ascii_uppercase(),
@@ -212,7 +211,12 @@ fn ingest_cycle_dir(dir: &Path, b: &mut DashboardBundle) -> Result<()> {
         }
     }
 
-    if let Some(wf) = read_optional_json(&dir.join("global_walk_forward.json"))? {
+    let wf = read_optional_json(&dir.join("global_walk_forward.json"))?;
+    if compare {
+        b.comparisons
+            .push(comparison::cycle(dir, &cycle, wf.as_ref())?);
+    }
+    if let Some(wf) = wf {
         if let Some(folds) = wf.get("folds").and_then(Value::as_array) {
             for f in folds {
                 b.oos_folds.push(FoldBar {
@@ -314,47 +318,38 @@ fn ingest_friction_value(val: &Value, b: &mut DashboardBundle) {
     }
 }
 
-fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle) -> Result<()> {
+fn paper_report(dir: &Path) -> Result<Value> {
     ensure!(
         dir.is_dir(),
         "paper-dir is not a directory: {}",
         dir.display()
     );
-    let rep_val = if let Some(saved) = read_optional_json(&dir.join("global_paper_report.json"))? {
-        saved
+    if let Some(saved) = read_optional_json(&dir.join("global_paper_report.json"))? {
+        Ok(saved)
     } else {
-        let rep = read_paper_report(dir)?;
-        serde_json::to_value(rep)?
-    };
+        Ok(serde_json::to_value(read_paper_report(dir)?)?)
+    }
+}
+
+fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle, compare: bool) -> Result<()> {
+    let rep_val = paper_report(dir)?;
+    if compare {
+        b.comparisons.push(comparison::paper(dir, &rep_val)?);
+    }
     let ret = f64_at(&rep_val, "return_pct").unwrap_or(0.);
     let polls = rep_val
         .get("polls_completed")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let stop_eq = rep_val
-        .get("stop")
-        .and_then(|s| f64_at(s, "final_equity_usd"))
-        .unwrap_or(0.);
-    let max_dd = rep_val
-        .get("stop")
-        .and_then(|s| f64_at(s, "max_drawdown_pct"))
-        .unwrap_or(0.);
-    let hard = rep_val
-        .get("stop")
-        .and_then(|s| s.get("hard_circuit"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let stop = &rep_val["stop"];
+    let stop_eq = f64_at(stop, "final_equity_usd").unwrap_or(0.);
+    let max_dd = f64_at(stop, "max_drawdown_pct").unwrap_or(0.);
+    let hard = stop["hard_circuit"].as_bool().unwrap_or(false);
     b.kpis.push(KpiCard {
         label: "Paper Equity".into(),
         value: format!("${stop_eq:.2}"),
         subtitle: format!("Return {ret:+.3}% · {polls} polls"),
-        tone: if hard {
-            Tone::Critical
-        } else if ret >= 0. {
-            Tone::Ok
-        } else {
-            Tone::Warn
-        },
+        tone: comparison::paper_tone(hard, ret),
     });
     b.kpis.push(KpiCard {
         label: "Paper Max DD".into(),
@@ -407,11 +402,25 @@ fn ingest_paper_dir(dir: &Path, b: &mut DashboardBundle) -> Result<()> {
     Ok(())
 }
 
-/// Load a unified dashboard bundle from a cycle directory, paper directory, and/or friction report.
 pub fn load_dashboard_bundle(
     cycle_dir: Option<&Path>,
     paper_dir: Option<&Path>,
     friction_file: Option<&Path>,
+) -> Result<DashboardBundle> {
+    load_with_options(
+        cycle_dir,
+        paper_dir,
+        friction_file,
+        &DashboardOptions::default(),
+    )
+}
+
+/// Load a unified dashboard bundle from a cycle directory, paper directory, and/or friction report.
+pub(super) fn load_with_options(
+    cycle_dir: Option<&Path>,
+    paper_dir: Option<&Path>,
+    friction_file: Option<&Path>,
+    options: &DashboardOptions,
 ) -> Result<DashboardBundle> {
     ensure!(
         cycle_dir.is_some() || paper_dir.is_some(),
@@ -424,24 +433,28 @@ pub fn load_dashboard_bundle(
         (false, false) => unreachable!(),
     };
     let mut bundle = DashboardBundle {
+        refresh_secs: options.refresh_secs,
         title: "Meridian Institutional Arbitrage Desk".into(),
         mode: mode.into(),
-        orders_submitted: false,
-        kpis: Vec::new(),
-        alerts: Vec::new(),
-        equity_curve: Vec::new(),
-        oos_folds: Vec::new(),
-        allocations: Vec::new(),
-        correlation: None,
-        stress_shocks: Vec::new(),
-        friction_rows: Vec::new(),
-        paper_pairs: Vec::new(),
+        ..Default::default()
     };
+    let compare = !options.compare_paper_dir.is_empty() || !options.compare_cycle_dir.is_empty();
     if let Some(dir) = cycle_dir {
-        ingest_cycle_dir(dir, &mut bundle)?;
+        ingest_cycle_dir(dir, &mut bundle, compare)?;
     }
     if let Some(dir) = paper_dir {
-        ingest_paper_dir(dir, &mut bundle)?;
+        ingest_paper_dir(dir, &mut bundle, compare)?;
+    }
+    for dir in &options.compare_paper_dir {
+        bundle
+            .comparisons
+            .push(comparison::paper(dir, &paper_report(dir)?)?);
+    }
+    for dir in &options.compare_cycle_dir {
+        let wf = read_optional_json(&dir.join("global_walk_forward.json"))?;
+        bundle
+            .comparisons
+            .push(comparison::cycle(dir, &cycle_report(dir)?, wf.as_ref())?);
     }
     if let Some(path) = friction_file {
         let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;

@@ -65,3 +65,55 @@ fn journal_recovers_crash_tail_and_replays_exactly() -> Result<()> {
     fs::remove_dir_all(other)?;
     Ok(())
 }
+
+#[test]
+fn hot_reload_adopts_rotation_and_retains_last_valid_targets() -> Result<()> {
+    let config = crate::config::load_config(None)?;
+    let engine = GlobalPaperEngine::new(GlobalPaperConfig::default())?;
+    let dir = report_directory(&std::env::temp_dir())?;
+    let path = dir.join("targets.json");
+    let reload = |targets| {
+        reload_targets_if_valid(
+            &config,
+            &path,
+            targets,
+            engine.state(),
+            &PreflightConfig::default(),
+        )
+    };
+    let row = |asset: &str| {
+        json!({
+            "canonical_asset": asset, "long_venue":"binance_spot",
+            "short_venue":"hl_perp", "notional_usd":20000
+        })
+    };
+    fs::write(&path, json!([row("BTC")]).to_string())?;
+    let initial = load_targets(&path)?;
+    fs::write(&path, json!({"allocations":[row("ETH")]}).to_string())?;
+    let (mut current, error) = reload(initial);
+    assert_eq!(error, None);
+    assert_eq!(current[0].canonical_asset, "ETH");
+    let expected = serde_json::to_value(&current)?;
+    fs::remove_file(&path)?;
+    let mut spot_short = row("BTC");
+    spot_short["short_venue"] = json!("okx_spot");
+    for bad in [
+        None,
+        Some("[{".into()),
+        Some(json!([row("BTC"), row("btc")]).to_string()),
+        Some(json!([spot_short]).to_string()),
+        Some(json!([row("SKHYNIXA")]).to_string()),
+        Some(json!([row("SKHX")]).to_string()),
+        Some(json!([row("SKHY")]).to_string()),
+    ] {
+        if let Some(content) = bad {
+            fs::write(&path, content)?;
+        }
+        let (retained, error) = reload(current);
+        assert!(error.is_some_and(|s| s.starts_with("hot_reload_targets_failed: ")));
+        assert_eq!(serde_json::to_value(&retained)?, expected);
+        current = retained;
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

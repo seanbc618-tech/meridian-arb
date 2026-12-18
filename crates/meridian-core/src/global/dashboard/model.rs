@@ -100,7 +100,22 @@ pub struct PaperPairRow {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ComparisonRow {
+    pub label: String,
+    pub kind: String,
+    pub primary_metric: String,
+    pub secondary_metric: String,
+    pub max_dd_pct: Option<f64>,
+    pub status_tone: Tone,
+    pub numeric_return_pct: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DashboardBundle {
+    #[serde(default)]
+    pub refresh_secs: Option<u64>,
+    #[serde(default)]
+    pub comparisons: Vec<ComparisonRow>,
     pub title: String,
     pub mode: String,
     pub orders_submitted: bool,

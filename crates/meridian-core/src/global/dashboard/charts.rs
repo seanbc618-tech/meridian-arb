@@ -1,6 +1,6 @@
 //! Pure zero-IO SVG chart builders & strict HTML escaping.
 
-use super::model::{AllocationRow, CorrMatrix, CurvePoint, FoldBar, ShockBar};
+use super::model::{AllocationRow, ComparisonRow, CorrMatrix, CurvePoint, FoldBar, ShockBar};
 use std::fmt::Write;
 
 /// Escape HTML special characters so untrusted data can never inject markup or script.
@@ -16,7 +16,8 @@ pub fn escape_html(s: &str) -> String {
             _ => out.push(ch),
         }
     }
-    out
+    // Keep URL-like text from report fields inert in the offline artifact.
+    out.replace("://", "&#58;//")
 }
 
 /// Dual-panel SVG showing Equity curve (top) and inverted Drawdown % (bottom).
@@ -300,4 +301,61 @@ pub fn svg_liq_gauges(allocs: &[AllocationRow]) -> String {
     }
     out.push_str("</svg>");
     out
+}
+
+/// Signed percentage returns share one zero line and scale across runs.
+pub fn svg_run_comparison(rows: &[ComparisonRow]) -> String {
+    let height = 34 * rows.len() + 16;
+    let scale = rows
+        .iter()
+        .filter_map(|row| row.numeric_return_pct)
+        .map(f64::abs)
+        .fold(0., f64::max);
+    let mut svg = format!(
+        r##"<svg class="chart" viewBox="0 0 900 {height}" role="img" aria-label="Run Comparison">
+        <path d="M530 4V{height}" stroke="#64748b"/>"##
+    );
+    for (i, row) in rows.iter().enumerate() {
+        let y = 34 * i + 24;
+        let label = escape_html(&row.label);
+        let short = if row.label.chars().count() > 30 {
+            format!(
+                "{}…",
+                escape_html(&row.label.chars().take(29).collect::<String>())
+            )
+        } else {
+            label.clone()
+        };
+        let _ = write!(
+            svg,
+            r##"<g><title>{label}</title><text x="4" y="{y}" font-size="13" fill="#cbd5e1">{} · {short}</text>"##,
+            escape_html(&row.kind)
+        );
+        let value = if let Some(ret) = row.numeric_return_pct {
+            let width = if scale > 0. {
+                ret.abs() / scale * 245.
+            } else {
+                0.
+            };
+            let (x, color) = if ret < 0. {
+                (530. - width, "#ef4444")
+            } else {
+                (530., "#10b981")
+            };
+            let _ = write!(
+                svg,
+                r#"<rect x="{x:.2}" y="{}" width="{width:.2}" height="18" rx="3" fill="{color}"/>"#,
+                y - 14
+            );
+            format!("{ret:+.3}%")
+        } else {
+            "—".into()
+        };
+        let _ = write!(
+            svg,
+            r##"<text x="890" y="{y}" text-anchor="end" fill="#e5e7eb" font-size="14">{value}</text></g>"##
+        );
+    }
+    svg.push_str("</svg>");
+    svg
 }

@@ -3,9 +3,9 @@
 use super::{
     charts::{
         escape_html, svg_correlation_heatmap, svg_equity_drawdown, svg_liq_gauges, svg_oos_folds,
-        svg_stress_waterfall,
+        svg_run_comparison, svg_stress_waterfall,
     },
-    model::{DashboardBundle, Tone},
+    model::{ComparisonRow, DashboardBundle, Tone},
 };
 use anyhow::Result;
 use std::fmt::Write;
@@ -62,7 +62,8 @@ const JS: &str = r#"
       });
     });
   });
-  document.querySelectorAll('table.sortable th').forEach(function(th,colIdx){
+  document.querySelectorAll('table.sortable th').forEach(function(th){
+    var colIdx=th.cellIndex;
     var asc=false;
     th.addEventListener('click',function(){
       var tbl=th.closest('table');
@@ -98,12 +99,19 @@ fn opt_fmt(v: Option<f64>, suffix: &str) -> String {
 /// Render a deterministic, zero-dependency, offline self-contained HTML dashboard.
 pub fn render_dashboard_html(b: &DashboardBundle) -> Result<String> {
     let mut out = String::with_capacity(32 * 1024);
+    let mut refresh = String::new();
+    let mut badge = String::new();
+    if let Some(secs) = b.refresh_secs {
+        anyhow::ensure!(secs >= 5, "--refresh-secs must be at least 5");
+        refresh = format!(r#"<meta http-equiv="refresh" content="{secs}">"#);
+        badge = format!(r#"<span class="badge">AUTO-REFRESH: {secs}s</span> "#);
+    }
     writeln!(
         out,
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-        <title>{}</title><style>{CSS}</style></head><body>\
-        <header><h1>{}</h1><div>\
+        {refresh}<title>{}</title><style>{CSS}</style></head><body>\
+        <header><h1>{}</h1><div>{badge}\
         <span class=\"badge\">MODE: {}</span> \
         <span class=\"badge ok\">READ-ONLY · ORDERS_SUBMITTED: FALSE</span>\
         </div></header><main>",
@@ -133,9 +141,12 @@ pub fn render_dashboard_html(b: &DashboardBundle) -> Result<String> {
         <button class=\"tab\" data-tab=\"tab-portfolio\">Portfolio &amp; Margin</button>\
         <button class=\"tab\" data-tab=\"tab-oos\">Walk-Forward &amp; Correlation</button>\
         <button class=\"tab\" data-tab=\"tab-stress\">Stress &amp; L2 Capacity</button>\
-        <button class=\"tab\" data-tab=\"tab-paper\">7×24 Paper Ledger</button>\
-        </nav>",
+        <button class=\"tab\" data-tab=\"tab-paper\">7×24 Paper Ledger</button>",
     );
+    if !b.comparisons.is_empty() {
+        out.push_str(r#"<button class="tab" data-tab="tab-comparison">Run Comparison</button>"#);
+    }
+    out.push_str("</nav>");
 
     // Tab 1: Overview & Alerts
     writeln!(
@@ -301,10 +312,50 @@ pub fn render_dashboard_html(b: &DashboardBundle) -> Result<String> {
     }
     out.push_str("</div></section>");
 
+    if !b.comparisons.is_empty() {
+        render_comparison(&mut out, &b.comparisons)?;
+    }
     writeln!(
         out,
         "<footer>Meridian (meridian-arb) · Pure Rust Offline HTML Dashboard · Zero External Assets · Zero Order Submission</footer>\
         </main><script>{JS}</script></body></html>"
     )?;
     Ok(out)
+}
+
+fn render_comparison(out: &mut String, rows: &[ComparisonRow]) -> Result<()> {
+    writeln!(
+        out,
+        r#"<section id="tab-comparison" class="panel">
+        <div class="card"><h2>Run Comparison · Total Return</h2>
+        <p>Paper runs show full-run return and drawdown. Cycles show out-of-sample return and worst fold drawdown.</p>{}</div>
+        <div class="card"><table class="sortable"><thead><tr>
+        <th>Run</th><th>Kind</th><th>Status</th><th class="num">Return</th><th class="num">Max DD</th>
+        <th class="num">Equity / OOS net</th><th class="num">Polls / allocated</th></tr></thead><tbody>"#,
+        svg_run_comparison(rows)
+    )?;
+    for row in rows {
+        let tone = tone_class(row.status_tone);
+        write!(
+            out,
+            r#"<tr><td>{}</td><td>{}</td><td><span class="pill {tone}">{tone}</span></td>"#,
+            escape_html(&row.label),
+            escape_html(&row.kind)
+        )?;
+        for value in [row.numeric_return_pct, row.max_dd_pct] {
+            if let Some(v) = value {
+                write!(out, r#"<td class="num" data-sort="{v}">{v:.3}%</td>"#)?;
+            } else {
+                out.push_str(r#"<td class="num">—</td>"#);
+            }
+        }
+        writeln!(
+            out,
+            r#"<td class="num">{}</td><td class="num">{}</td></tr>"#,
+            escape_html(&row.primary_metric),
+            escape_html(&row.secondary_metric)
+        )?;
+    }
+    out.push_str("</tbody></table></div></section>");
+    Ok(())
 }

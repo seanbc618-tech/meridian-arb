@@ -56,6 +56,8 @@ enum Cmd {
     GlobalFriction(global::GlobalFrictionArgs),
     GlobalDashboard(global::GlobalDashboardArgs),
     GlobalAlerts(global::GlobalAlertsArgs),
+    /// Format a saved monitoring report and optionally deliver it to a webhook.
+    GlobalNotify(global::GlobalNotifyArgs),
     GlobalRegime(global::GlobalRegimeArgs),
     GlobalCorrelation(global::GlobalCorrelationArgs),
     GlobalCycle(global::GlobalCycleArgs),
@@ -226,6 +228,7 @@ fn main() -> Result<()> {
         Cmd::GlobalFriction(args) => global::global_friction(args),
         Cmd::GlobalDashboard(args) => global::global_dashboard(args),
         Cmd::GlobalAlerts(args) => global::global_alerts(args),
+        Cmd::GlobalNotify(args) => global::global_notify(args),
         Cmd::GlobalRegime(args) => global::global_regime(args),
         Cmd::GlobalCorrelation(args) => global::global_correlation(args),
         Cmd::GlobalCycle(args) => global::global_cycle(args),

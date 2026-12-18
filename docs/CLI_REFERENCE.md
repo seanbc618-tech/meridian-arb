@@ -512,7 +512,7 @@ day is classified as spiky with unavailable daily statistics.
 
 ```sh
 meridian global-paper --targets-file targets.json --reports-dir /tmp/global-paper --max-polls 2
-meridian global-paper --targets-file targets.json --resume-dir <RUN_DIR>
+meridian global-paper --targets-file targets.json --resume-dir <RUN_DIR> --hot-reload-targets
 meridian global-paper --replay-snapshots <RUN_DIR>/snapshots.jsonl --reports-dir /tmp/paper-replay
 meridian global-paper-report --run-dir <RUN_DIR> --json
 ```
@@ -530,6 +530,39 @@ after the current poll. The runtime requires Unix directory locking and
 uses public data with zero orders. Replay uses the source directory's
 `config.json` when present (plus any CLI overrides) and writes a fresh run. The report reads a
 completed run and writes JSON and Markdown there or into `--reports-dir`.
+
+`--hot-reload-targets` is off by default and conflicts with `--replay-snapshots`.
+Enable it on a new or resumed live run to reread `--targets-file` at the start
+of each poll. Replace the file atomically when rotating targets. A valid empty
+array clears all targets. Unreadable files, partial JSON, duplicate routes,
+blacklisted assets and spot shorts leave the previous targets active and add
+`hot_reload_targets_failed:` plus the cause to the poll's `preflight_errors`.
+
+### Read-only notifications
+
+```sh
+meridian global-notify --input global_alerts.json --format slack --dry-run --json
+meridian global-notify --input global_cycle.json --min-severity critical --webhook-url "$WEBHOOK_URL" --json
+meridian global-notify --input global_paper_report.json --format telegram --telegram-chat-id "$CHAT_ID" --dry-run
+```
+
+`--input` accepts saved `global_alerts.json`, `global_cycle.json`,
+`stop_summary.json` or `global_paper_report.json`. Choose `--format generic`
+(default), `slack` or `telegram`. Telegram always requires `--telegram-chat-id`.
+The default output is the payload. `--json` includes it with the severity,
+dispatch and skip flags, HTTP status, redacted destination and
+`orders_submitted: false`.
+
+`--min-severity` accepts `ok`, `warn` (default) or `critical` in ascending
+order. Alerts and cycles use the saved status. Paper hard circuits are
+critical. Soft circuit triggers, poll errors, slow or missing polls, unavailable
+exit execution or negative returns produce a warning. Other paper runs are OK.
+
+Omit `--webhook-url` or set `--dry-run` to preview offline. Below-threshold
+events also skip delivery. Supplied URLs must use HTTP or HTTPS and pass the
+public-route checks. Delivery sends one JSON POST with a 10-second timeout.
+The CLI masks the path and query as `scheme://host/<redacted>`. Treat webhook
+arguments as secrets because the operating system may expose process arguments.
 
 ### Margin tiers & liquidation distance
 
@@ -559,11 +592,22 @@ ladders across `$1k → $250k` (`--live-targets`, public books only, zero orders
 
 ```sh
 meridian global-dashboard --cycle-dir <CYCLE_RUN_DIR> --reports-dir /tmp/global-dashboard
+meridian global-dashboard --paper-dir run-a --compare-paper-dir run-b --compare-cycle-dir cycle-c --refresh-secs 30 --reports-dir /tmp/global-dashboard
 meridian global-dashboard --cycle-dir <CYCLE_RUN_DIR> --paper-dir <PAPER_RUN_DIR> --friction-file <FRICTION_JSON> --reports-dir /tmp/global-dashboard
 ```
 
 `global-dashboard` reads completed `global-cycle`, `global-paper`, and optional
 `global-friction` reports offline and renders a standalone, zero-CDN, dark-mode
-interactive HTML desk (`global_dashboard.html`) with 5 pure-SVG charts and
+interactive HTML desk (`global_dashboard.html`) with inline SVG charts and
 sortable/filterable tables. `global-cycle` also emits `global_dashboard.html`
 automatically (22 byte-identical files per full cycle).
+
+Supply at least one `--paper-dir` or `--cycle-dir`. Repeat `--compare-paper-dir`
+and `--compare-cycle-dir` to include additional runs alongside the primary runs
+in **Run Comparison**. The sortable table and bar chart show paper returns and
+cycle out-of-sample returns. Missing walk-forward percentages display as a dash.
+
+`--refresh-secs N` (minimum 5, off by default) adds a header badge and tells
+the browser to reload the current HTML file every N seconds. To display updated
+data, regenerate the HTML at the same path. Without `--reports-dir` the command
+prints HTML to stdout, or the JSON summary and bundle with `--json`.

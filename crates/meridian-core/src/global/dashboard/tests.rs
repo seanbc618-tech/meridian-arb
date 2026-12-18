@@ -10,6 +10,8 @@ use std::path::Path;
 
 fn sample_bundle() -> DashboardBundle {
     DashboardBundle {
+        comparisons: vec![],
+        refresh_secs: None,
         title: "Meridian <script>alert(1)</script> Desk".into(),
         mode: "combined".into(),
         orders_submitted: false,
@@ -25,7 +27,7 @@ fn sample_bundle() -> DashboardBundle {
             pillar: "walk_forward".into(),
             observed: 8.5,
             threshold: 0.,
-            message: "Healthy <OOS>".into(),
+            message: "Healthy <OOS> https://example.invalid".into(),
         }],
         equity_curve: vec![
             CurvePoint {
@@ -128,4 +130,61 @@ fn dashboard_html_is_offline_escaped_and_byte_identical() {
 fn dashboard_refuses_empty_inputs_fail_closed() {
     let err = run_dashboard(Path::new("."), None, None, None, None).unwrap_err();
     assert!(err.to_string().contains("cycle-dir"));
+}
+
+#[test]
+fn comparison_escapes_labels_and_refreshes_offline() -> anyhow::Result<()> {
+    use super::{run_dashboard_with_options, DashboardOptions};
+    use std::fs;
+    let root = crate::download::report_directory(&std::env::temp_dir())?;
+    let paper = root.join("run<&>");
+    let cycle = root.join("cycle");
+    fs::create_dir(&paper)?;
+    fs::create_dir(&cycle)?;
+    fs::write(
+        paper.join("global_paper_report.json"),
+        r#"{"return_pct":-0.2,"polls_completed":42,"stop":{"max_drawdown_pct":0.4,"hard_circuit":false,"final_equity_usd":998}}"#,
+    )?;
+    fs::write(
+        cycle.join("global_cycle.json"),
+        r#"{"alerts_status":"critical","oos_net_usd":10}"#,
+    )?;
+    fs::write(
+        cycle.join("global_walk_forward.json"),
+        r#"{"oos_total_return_pct":1.2,"worst_fold_oos_dd_bps":35}"#,
+    )?;
+    let mut options = DashboardOptions {
+        compare_paper_dir: vec![paper],
+        refresh_secs: Some(5),
+        ..Default::default()
+    };
+    let run = |options: &DashboardOptions| {
+        run_dashboard_with_options(Path::new("."), Some(&cycle), None, None, None, options)
+    };
+    let out = run(&options)?;
+    let rows = &out.bundle.comparisons;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].status_tone, Tone::Warn);
+    assert_eq!(rows[1].numeric_return_pct, Some(-0.2));
+    assert_eq!(rows[0].status_tone, Tone::Critical);
+    assert_eq!(rows[0].max_dd_pct, Some(0.35));
+    assert_eq!(rows[0].numeric_return_pct, Some(1.2));
+    let html = render_dashboard_html(&out.bundle)?;
+    assert_eq!(html, render_dashboard_html(&run(&options)?.bundle)?);
+    for expected in [
+        r#"<meta http-equiv="refresh" content="5">"#,
+        "AUTO-REFRESH: 5s",
+        "run&lt;&amp;&gt;",
+        r#"aria-label="Run Comparison""#,
+        r#"data-sort="-0.2""#,
+    ] {
+        assert!(html.contains(expected), "{expected}");
+    }
+    for absent in ["http://", "https://", "run<&>"] {
+        assert!(!html.contains(absent));
+    }
+    options.refresh_secs = Some(1);
+    assert!(run(&options).is_err());
+    fs::remove_dir_all(root)?;
+    Ok(())
 }
