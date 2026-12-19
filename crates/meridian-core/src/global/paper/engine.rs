@@ -121,19 +121,22 @@ impl GlobalPaperEngine {
         poll.circuits(&mut s);
         let mut stopped = BTreeSet::new();
         for key in s.positions.keys().cloned().collect::<Vec<_>>() {
-            let (entry_ts_ms, current_dd_bps, notional_usd) = {
-                let p = &s.positions[&key];
-                (p.entry_ts_ms, p.current_dd_bps, p.notional_usd)
+            let p = &s.positions[&key];
+            let notional_usd = p.notional_usd;
+            let trigger_dd_bps = if self.cfg.position_dd_from_entry {
+                (-p.unrealized_spread_pnl_usd / notional_usd * 10_000.).max(0.)
+            } else {
+                p.current_dd_bps
             };
             let target = desired.get(&key).map_or(0., |(_, size)| *size);
             let o = observed.get(&key).copied();
-            let age_ms = i128::from(ts_ms) - i128::from(entry_ts_ms);
+            let age_ms = i128::from(ts_ms) - i128::from(p.entry_ts_ms);
             let held_long_enough = age_ms >= i128::from(self.cfg.min_hold_secs) * 1_000;
             let raw_signal = if s.hard_circuit {
                 Some(("hard_drawdown", true))
             } else if o.is_some_and(|o| has_hard_comparability_hazard(&o.warnings)) {
                 Some(("comparability_hazard", false))
-            } else if held_long_enough && current_dd_bps >= self.cfg.max_hold_dd_bps {
+            } else if held_long_enough && trigger_dd_bps >= self.cfg.max_hold_dd_bps {
                 Some(("position_drawdown", false))
             } else if held_long_enough
                 && o.and_then(|o| finite(o.live_funding_apr_pct))

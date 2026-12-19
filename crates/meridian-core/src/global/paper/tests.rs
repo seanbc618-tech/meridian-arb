@@ -74,6 +74,147 @@ fn forced_exits_do_not_reopen_on_the_same_poll() -> Result<()> {
 }
 
 #[test]
+fn default_position_drawdown_closes_on_retracement_from_peak() -> Result<()> {
+    let cfg = GlobalPaperConfig {
+        max_hold_dd_bps: 250.,
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&cfg)?;
+    assert!(!json.contains("position_dd_from_entry"));
+    let mut engine = GlobalPaperEngine::new(serde_json::from_str(&json)?)?;
+    step_at_price(&mut engine, 0, 100.)?;
+    step_at_price(&mut engine, 1, 102.2)?;
+    step_at_price(&mut engine, 2, 100.)?;
+    assert_eq!(engine.state().positions.len(), 1);
+    let events = step_at_price(&mut engine, 3, 99.6)?;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Close && e.reason == "position_drawdown"));
+    assert!(engine.state().positions.is_empty());
+    Ok(())
+}
+
+fn step_at_price(
+    engine: &mut GlobalPaperEngine,
+    ts_ms: i64,
+    price: f64,
+) -> Result<Vec<GlobalPaperEvent>> {
+    let (target, mut obs) = route();
+    obs.long_exit_vwap = Some(price);
+    engine.step(ts_ms, &[target], &[obs])
+}
+
+#[test]
+fn entry_stop_ignores_favorable_spike_and_preserves_peak_telemetry() -> Result<()> {
+    let mut engine = GlobalPaperEngine::new(GlobalPaperConfig {
+        max_hold_dd_bps: 250.,
+        position_dd_from_entry: true,
+        ..Default::default()
+    })?;
+    step_at_price(&mut engine, 0, 100.)?;
+    step_at_price(&mut engine, 1, 102.2)?;
+    for (ts, price, peak_dd) in [(2, 100., 220.), (3, 99.6, 260.)] {
+        let events = step_at_price(&mut engine, ts, price)?;
+        assert!(events.iter().all(|e| e.reason != "position_drawdown"));
+        let p = &engine.state().positions["BTC|binance_spot|hl_perp"];
+        assert!((p.peak_unrealized_pnl_usd - 440.).abs() < 1e-9);
+        assert!((p.current_dd_bps - peak_dd).abs() < 1e-9);
+        assert_eq!(p.exit_signal_streak, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn entry_stop_confirms_losses_but_hard_circuit_exits_immediately() -> Result<()> {
+    let mut engine = GlobalPaperEngine::new(GlobalPaperConfig {
+        max_hold_dd_bps: 250.,
+        position_dd_from_entry: true,
+        min_hold_secs: 60,
+        exit_confirm_polls: 2,
+        ..Default::default()
+    })?;
+    step_at_price(&mut engine, 0, 100.)?;
+    step_at_price(&mut engine, 59_000, 97.4)?;
+    step_at_price(&mut engine, 60_000, 97.4)?;
+    assert_eq!(
+        engine.state().positions["BTC|binance_spot|hl_perp"].exit_signal_streak,
+        1
+    );
+    let events = step_at_price(&mut engine, 61_000, 97.4)?;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Close && e.reason == "position_drawdown"));
+    assert!(engine.state().positions.is_empty());
+
+    step_at_price(&mut engine, 62_000, 100.)?;
+    let events = step_at_price(&mut engine, 63_000, 50.)?;
+    assert!(engine.state().hard_circuit && engine.state().positions.is_empty());
+    assert!(events
+        .iter()
+        .any(|e| e.kind == PaperActionKind::Close && e.reason == "hard_drawdown"));
+    Ok(())
+}
+
+#[test]
+fn entry_stop_override_changes_replay_and_is_rejected_on_resume() -> Result<()> {
+    use std::fs;
+
+    let config = crate::config::load_config(None)?;
+    let dir = crate::download::report_directory(&std::env::temp_dir())?;
+    let (target, obs) = route();
+    let mut row = runtime::Snapshot {
+        schema_version: 1,
+        ts_ms: 0,
+        poll_index: 1,
+        orders_submitted: false,
+        targets: vec![target],
+        observations: vec![obs],
+        preflight_errors: vec![],
+    };
+    let mut bytes = Vec::new();
+    for price in [100., 102.2, 99.6] {
+        row.observations[0].long_exit_vwap = Some(price);
+        runtime::json_line(&row, &mut bytes)?;
+        row.poll_index += 1;
+        row.ts_ms += 1;
+    }
+    let source = dir.join("snapshots.jsonl");
+    fs::write(&source, bytes)?;
+    let baseline = runtime::replay(&config, &source, &dir)?;
+    assert!(fs::read_to_string(baseline.join("events.jsonl"))?.contains("position_drawdown"));
+    assert!(
+        !fs::read_to_string(baseline.join("global_paper_report.md"))?.contains("position_dd_mode")
+    );
+    let overrides = PaperConfigOverrides {
+        position_dd_from_entry: Some(true),
+        ..Default::default()
+    };
+    let replay = runtime::replay_with_overrides(
+        &config,
+        &baseline.join("snapshots.jsonl"),
+        &dir,
+        &overrides,
+    )?;
+    let state: GlobalPaperState = runtime::read_json(&replay.join("state.json"))?;
+    assert_eq!(state.positions.len(), 1);
+    assert!(fs::read_to_string(replay.join("global_paper_report.md"))?
+        .contains("| position_dd_mode | from_entry |"));
+
+    let targets = dir.join("targets.json");
+    fs::write(&targets, serde_json::to_vec(&row.targets)?)?;
+    let options = runtime::PaperRunOptions {
+        config_overrides: overrides,
+        ..Default::default()
+    };
+    let err = runtime::run_live(&config, &targets, None, Some(&baseline), &options).unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("cannot override paper risk parameters"));
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn hard_circuit_remains_sticky_after_midnight_and_restore() -> Result<()> {
     let (target, mut obs) = route();
     let cfg = GlobalPaperConfig::default();

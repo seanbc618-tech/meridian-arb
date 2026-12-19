@@ -22,9 +22,14 @@ fn is_zero_f64(v: &f64) -> bool {
     *v == 0.
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PaperConfigOverrides {
     pub max_hold_dd_bps: Option<f64>,
+    pub position_dd_from_entry: Option<bool>,
     pub exit_live_apr_pct: Option<f64>,
     pub min_live_apr_pct: Option<f64>,
     pub min_live_exec_spread_bps: Option<f64>,
@@ -39,6 +44,7 @@ pub use PaperConfigOverrides as GlobalPaperReplayOverrides;
 impl PaperConfigOverrides {
     pub fn is_empty(&self) -> bool {
         self.max_hold_dd_bps.is_none()
+            && self.position_dd_from_entry.is_none()
             && self.exit_live_apr_pct.is_none()
             && self.min_live_apr_pct.is_none()
             && self.min_live_exec_spread_bps.is_none()
@@ -51,6 +57,9 @@ impl PaperConfigOverrides {
     pub fn apply(&self, cfg: &mut GlobalPaperConfig) {
         if let Some(v) = self.max_hold_dd_bps {
             cfg.max_hold_dd_bps = v;
+        }
+        if let Some(v) = self.position_dd_from_entry {
+            cfg.position_dd_from_entry = v;
         }
         if let Some(v) = self.exit_live_apr_pct {
             cfg.exit_live_apr_pct = v;
@@ -87,6 +96,8 @@ pub struct GlobalPaperConfig {
     pub min_live_exec_spread_bps: f64,
     pub exit_live_apr_pct: f64,
     pub max_hold_dd_bps: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub position_dd_from_entry: bool,
     pub soft_drawdown_pct: f64,
     pub hard_drawdown_pct: f64,
     pub max_funding_gap_secs: u64,
@@ -113,6 +124,7 @@ impl Default for GlobalPaperConfig {
             min_live_exec_spread_bps: -3.,
             exit_live_apr_pct: -2.,
             max_hold_dd_bps: 80.,
+            position_dd_from_entry: false,
             soft_drawdown_pct: 5.,
             hard_drawdown_pct: 8.,
             max_funding_gap_secs: 1800,

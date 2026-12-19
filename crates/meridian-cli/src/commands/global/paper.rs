@@ -65,6 +65,10 @@ pub(crate) struct GlobalPaperArgs {
     notify_telegram_chat_id: Option<String>,
     #[arg(long, allow_negative_numbers = true)]
     max_hold_dd_bps: Option<f64>,
+    /// Measure the position stop by unrealized loss from entry instead of drawdown from peak
+    /// unrealized profit. Portfolio soft and hard circuits are unchanged.
+    #[arg(long)]
+    position_dd_from_entry: bool,
     #[arg(long, allow_negative_numbers = true)]
     exit_live_apr_pct: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -86,6 +90,7 @@ pub(crate) fn global_paper(args: GlobalPaperArgs) -> Result<i32> {
     let config = load_config(None)?;
     let overrides = PaperConfigOverrides {
         max_hold_dd_bps: args.max_hold_dd_bps,
+        position_dd_from_entry: args.position_dd_from_entry.then_some(true),
         exit_live_apr_pct: args.exit_live_apr_pct,
         min_live_apr_pct: args.min_live_apr_pct,
         min_live_exec_spread_bps: args.min_live_exec_spread_bps,

@@ -68,6 +68,8 @@ pub struct PaperReport {
     initial_equity_usd: f64,
     #[serde(skip)]
     min_trade_notional_usd: f64,
+    #[serde(skip)]
+    position_dd_from_entry: bool,
     return_pct: f64,
     stop: StopSummary,
     soft_circuit_triggers: u64,
@@ -83,6 +85,7 @@ pub fn read_report(dir: &Path) -> Result<PaperReport> {
     let cfg: super::GlobalPaperConfig = read_json(&dir.join("config.json"))?;
     let limit = cfg.max_funding_gap_secs;
     let min_trade_notional_usd = cfg.min_trade_notional_usd;
+    let position_dd_from_entry = cfg.position_dd_from_entry;
     let mut engine = GlobalPaperEngine::new(cfg)?;
     let saved: GlobalPaperState = read_json(&dir.join("state.json"))?;
     let stop: StopSummary = read_json(&dir.join("stop_summary.json"))?;
@@ -115,6 +118,7 @@ pub fn read_report(dir: &Path) -> Result<PaperReport> {
         longest_poll_gap_seconds: 0.,
         initial_equity_usd: saved.initial_capital_usd,
         min_trade_notional_usd,
+        position_dd_from_entry,
         return_pct: (saved.equity_usd / saved.initial_capital_usd - 1.) * 100.,
         stop,
         soft_circuit_triggers: 0,
@@ -286,7 +290,12 @@ impl PaperReport {
                 "Unavailable exit executions",
                 self.exit_execution_unavailable.to_string(),
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            self.position_dd_from_entry
+                .then(|| ("position_dd_mode", "from_entry".into())),
+        ) {
             writeln!(out, "| {label} | {value} |")?;
         }
         out.push_str("\n## Pair attribution\n\n| Pair | Open | Increase | Close | Reduce | Blocked | Net realized USD | Funding USD | Fees USD | Ending notional USD |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
